@@ -82,6 +82,12 @@ for tool in gh jq; do
   command -v "$tool" >/dev/null 2>&1 || usage_err "required tool not found: $tool"
 done
 
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/plan-health.XXXXXX" 2>/dev/null) \
+  || uncheckable "temporary workspace creation failed"
+[[ -n "$WORK_DIR" && -d "$WORK_DIR" ]] \
+  || uncheckable "temporary workspace is unavailable"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
 if [[ "$REPO_SET" -eq 1 ]]; then
   REPO_PATH="repos/$REPO"
 else
@@ -100,6 +106,8 @@ JQ_LIB='
     type == "number" and . > 0 and . == floor and . <= 9007199254740991;
   def valid_nonneg_int:
     type == "number" and . >= 0 and . == floor and . <= 9007199254740991;
+  def canon_int:
+    floor | tostring;
   def valid_stamp:
     type == "string"
     and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
@@ -113,22 +121,22 @@ JQ_LIB='
         end
     end;
   def neutralize:
-    gsub("[\\x00-\\x08\\x0b-\\x1f\\x7f]"; "")
-    | sub("[ \\t]+\\z"; "")
-    | gsub("(?<kw>(?i)(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+)(?=(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]|https?://)"; "\(.kw)[no-auto-close] ");
+    gsub("(?![\\t])\\p{Cc}"; "")
+    | sub("[[:space:]]+\\z"; "")
+    | gsub("(?i)(?<kw>(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[[:space:]]+)(?=(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]|https?://)"; "\(.kw)[no-auto-close] ");
   def body_items:
     (if . == null then "" else . end)
     | split("\n")
     | map(sub("\\r\\z"; ""))
     | reduce .[] as $line (
         {section: "", items: []};
-        if ($line | test("\\A#{1,6}[ \\t]+")) then
-          if ($line | test("\\A##{1,2}[ \\t]+Success criteria")) then .section = "Success criteria"
-          elif ($line | test("\\A##{1,2}[ \\t]+Deferred from onboarding")) then .section = "Deferred from onboarding"
+        if ($line | test("\\A#{1,6}[[:space:]]+")) then
+          if ($line | test("\\A##{1,2}[[:space:]]+Success criteria")) then .section = "Success criteria"
+          elif ($line | test("\\A##{1,2}[[:space:]]+Deferred from onboarding")) then .section = "Deferred from onboarding"
           else .section = ""
           end
-        elif (.section != "" and ($line | test("\\A[ \\t]*-[ \\t]*\\[[ \\t]\\][ \\t]+"))) then
-          ($line | sub("\\A[ \\t]*-[ \\t]*\\[[ \\t]\\][ \\t]+"; "") | neutralize) as $txt
+        elif (.section != "" and ($line | test("\\A[[:space:]]*-[[:space:]]*\\[[[:space:]]\\][[:space:]]+"))) then
+          ($line | sub("\\A[[:space:]]*-[[:space:]]*\\[[[:space:]]\\][[:space:]]+"; "") | neutralize) as $txt
           | .items += ["  disposition required - \(.section): \($txt)"]
         else .
         end
@@ -138,22 +146,35 @@ JQ_LIB='
 
 MERGED_JSON=""
 fetch_merged_array() {
-  local label="$1" endpoint="$2" raw="" rc=0
-  raw=$(api_get "$endpoint" --paginate --slurp 2>/dev/null) || rc=$?
+  local label="$1" endpoint="$2" raw_file="$WORK_DIR/raw.json" rc=0
+  : > "$raw_file"
+  api_get "$endpoint" --paginate --slurp >"$raw_file" 2>/dev/null || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     uncheckable "$label API read failed (exit $rc)"
   fi
-  if ! printf '%s\n' "$raw" | jq -se 'length == 1' >/dev/null 2>&1; then
+  local raw_bytes non_nul_bytes
+  raw_bytes=$(wc -c < "$raw_file" | tr -d '[:space:]')
+  non_nul_bytes=$(LC_ALL=C tr -d '\000' < "$raw_file" | wc -c | tr -d '[:space:]')
+  if [[ "$raw_bytes" -eq 0 || "$raw_bytes" -ne "$non_nul_bytes" ]]; then
+    uncheckable "$label response is empty or contains NUL bytes"
+  fi
+  if ! jq -se 'length == 1' "$raw_file" >/dev/null 2>&1; then
     uncheckable "$label response is malformed JSON or not a single document"
   fi
-  if ! printf '%s\n' "$raw" | jq -e '
+  if ! jq -Rse '
+    gsub("\"(?:[^\"\\\\]+|\\\\.)*\""; "\"\"")
+    | (test("(?:(?<![0-9A-Za-z_.+-])|(?<![eE])-)0[0-9]|(?<![0-9])\\.[0-9]|[0-9]\\.(?![0-9])|(?<![eE])\\+|\\b(?i:nan|inf|infinity)\\b") | not)
+  ' "$raw_file" >/dev/null 2>&1; then
+    uncheckable "$label response violates strict RFC 8259 JSON number syntax"
+  fi
+  if ! jq -e '
     type == "array" and length > 0
     and all(.[]; type == "array" and length <= 100)
     and all(.[0:-1][]; length == 100)
-  ' >/dev/null 2>&1; then
+  ' "$raw_file" >/dev/null 2>&1; then
     uncheckable "$label response has invalid or incomplete page structure"
   fi
-  MERGED_JSON=$(printf '%s\n' "$raw" | jq 'add') \
+  MERGED_JSON=$(jq 'add' "$raw_file") \
     || uncheckable "$label page merge failed"
   if ! printf '%s\n' "$MERGED_JSON" | jq -e "$JQ_LIB"'
     type == "array"
@@ -172,7 +193,7 @@ if ! printf '%s\n' "$CANDIDATE_ITEMS" | jq -e "$JQ_LIB"'
     (.number | valid_pos_int)
     and .state == "open"
     and (.comments | valid_nonneg_int)
-    and ((has("body") | not) or .body == null or (.body | type == "string"))
+    and (has("body") and (.body == null or (.body | type == "string")))
     and ((.repository_url | repo_from_url) != null)
     and (
       (has("sub_issues_summary") | not)
@@ -183,9 +204,9 @@ if ! printf '%s\n' "$CANDIDATE_ITEMS" | jq -e "$JQ_LIB"'
       )
     )
   )
-  and ([.[].number] | length == (unique | length))
+  and ([.[].number | floor] | length == (unique | length))
 ' >/dev/null 2>&1; then
-  uncheckable "open Epic item failed metadata or sub_issues_summary validation"
+  uncheckable "open Epic item failed metadata, body, or sub_issues_summary validation"
 fi
 
 EPICS_JSON=$(printf '%s\n' "$CANDIDATE_ITEMS" | jq 'sort_by(.number)')
@@ -196,21 +217,22 @@ REPORT_LINES=""
 
 for ((idx = 0; idx < OPEN_COUNT; idx++)); do
   epic_json=$(printf '%s\n' "$EPICS_JSON" | jq -c ".[$idx]")
-  epic_num=$(printf '%s\n' "$epic_json" | jq -r '.number')
-  epic_comments=$(printf '%s\n' "$epic_json" | jq -r '.comments')
-  expected_total=$(printf '%s\n' "$epic_json" | jq -r '
-    if (has("sub_issues_summary") and (.sub_issues_summary | type == "object") and (.sub_issues_summary | has("total")))
-    then (.sub_issues_summary.total | tostring)
-    else "none"
-    end
-  ')
+  epic_num=$(printf '%s\n' "$epic_json" | jq -r "$JQ_LIB"' .number | canon_int')
 
   fetch_merged_array "Epic #$epic_num sub-issues" "${REPO_PATH}/issues/${epic_num}/sub_issues?per_page=100"
   SUB_JSON="$MERGED_JSON"
   sub_total=$(printf '%s\n' "$SUB_JSON" | jq 'length')
 
-  if [[ "$expected_total" != "none" && "$sub_total" -ne "$expected_total" ]]; then
-    uncheckable "Epic #$epic_num enumerated sub-issue count ($sub_total) does not match sub_issues_summary.total ($expected_total)"
+  # shellcheck disable=SC2016
+  if ! printf '%s\n%s\n' "$epic_json" "$SUB_JSON" | jq -se '
+    .[0] as $epic
+    | .[1] as $subs
+    | if ($epic | has("sub_issues_summary") and (.sub_issues_summary | type == "object") and (.sub_issues_summary | has("total")))
+      then ($subs | length) == $epic.sub_issues_summary.total
+      else true
+      end
+  ' >/dev/null 2>&1; then
+    uncheckable "Epic #$epic_num enumerated sub-issue count ($sub_total) does not match sub_issues_summary.total"
   fi
 
   if ! printf '%s\n' "$SUB_JSON" | jq -e "$JQ_LIB"'
@@ -250,8 +272,10 @@ for ((idx = 0; idx < OPEN_COUNT; idx++)); do
   COMMENTS_JSON="$MERGED_JSON"
   comment_count=$(printf '%s\n' "$COMMENTS_JSON" | jq 'length')
 
-  if [[ "$comment_count" -ne "$epic_comments" ]]; then
-    uncheckable "Epic #$epic_num enumerated comment count ($comment_count) does not match Epic comments count ($epic_comments)"
+  if ! printf '%s\n%s\n' "$epic_json" "$COMMENTS_JSON" | jq -se '
+    (.[1] | length) == .[0].comments
+  ' >/dev/null 2>&1; then
+    uncheckable "Epic #$epic_num enumerated comment count ($comment_count) does not match Epic comments count"
   fi
 
   if ! printf '%s\n' "$COMMENTS_JSON" | jq -e "$JQ_LIB"'
@@ -285,19 +309,21 @@ for ((idx = 0; idx < OPEN_COUNT; idx++)); do
       .[0] as $epic
       | .[1] as $subs
       | ($epic.repository_url | repo_from_url | ascii_downcase) as $epic_repo
+      | ($epic.number | canon_int) as $enum
       | ($subs | length | tostring) as $t
       | [
-          "Epic #\($epic.number) (open; \($t)/\($t) sub-issues closed; closeout: \($status))",
+          "Epic #\($enum) (open; \($t)/\($t) sub-issues closed; closeout: \($status))",
           (if $status == "stale" then
             "  stale closeout - newest record \($newest) predates the latest sub-issue closure \($max_closed)"
            else empty end),
-          ((if ($epic | has("body")) and $epic.body != null then $epic.body else "" end) | body_items[]),
+          ((if $epic.body != null then $epic.body else "" end) | body_items[]),
           (
             $subs[]
             | (if (has("state_reason") | not) or .state_reason == null then "none" else .state_reason end) as $sr
             | select($sr != "completed")
             | (.repository_url | repo_from_url) as $sub_repo
-            | (if ($sub_repo | ascii_downcase) == $epic_repo then "#\(.number)" else "\($sub_repo)#\(.number)" end) as $ref
+            | (.number | canon_int) as $snum
+            | (if ($sub_repo | ascii_downcase) == $epic_repo then "#\($snum)" else "\($sub_repo)#\($snum)" end) as $ref
             | "  review - sub-issue \($ref) state_reason: \($sr)"
           )
         ]

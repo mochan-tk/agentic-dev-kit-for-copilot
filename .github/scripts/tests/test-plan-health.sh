@@ -10,11 +10,18 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 SENSOR="$ROOT/.github/skills/plan-management/scripts/plan-health.sh"
 printf '# interpreter: BASH=%s BASH_VERSION=%s; all plan-health children use this executable\n' "$BASH" "$BASH_VERSION"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/plan-health-test.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/plan-health-test.XXXXXX")" || {
+  echo "fatal: mktemp failed" >&2
+  exit 2
+}
+[[ -n "${WORK:-}" && -d "$WORK" ]] || {
+  echo "fatal: invalid temporary directory" >&2
+  exit 2
+}
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/bin" "$WORK/empty-bin" "$WORK/home" "$WORK/fixtures"
-: > "$WORK/all-calls.log"
-: > "$WORK/all-output.log"
+mkdir -p "$WORK/bin" "$WORK/empty-bin" "$WORK/home" "$WORK/fixtures" || exit 2
+: > "$WORK/all-calls.log" || exit 2
+: > "$WORK/all-output.log" || exit 2
 
 cat > "$WORK/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
@@ -63,12 +70,18 @@ fi
 [[ -f "$file" ]] || unexpected "missing fixture for $endpoint"
 cat "$file"
 MOCK
-chmod +x "$WORK/bin/gh"
+chmod +x "$WORK/bin/gh" || exit 2
+SHIM_RESOLVED="$(env -i PATH="$WORK/bin:$PATH" "$BASH" -c 'command -v gh')" || exit 2
+[[ "$SHIM_RESOLVED" == "$WORK/bin/gh" ]] || {
+  echo "fatal: gh did not resolve to offline shim ($SHIM_RESOLVED)" >&2
+  exit 2
+}
 
 setup_case() {
-  find "$WORK/fixtures" -type f -delete
-  : > "$WORK/fixtures/case-calls.log"
-  printf '[[]]\n' > "$WORK/fixtures/epics.json"
+  [[ -n "${WORK:-}" && -d "$WORK/fixtures" ]] || exit 2
+  find "$WORK/fixtures" -type f -delete || exit 2
+  : > "$WORK/fixtures/case-calls.log" || exit 2
+  printf '[[]]\n' > "$WORK/fixtures/epics.json" || exit 2
 }
 
 run_sensor() {
@@ -132,7 +145,11 @@ help_has_required_terms() {
   grep -q -- "GET" "$1" &&
     grep -q -- "## Epic closeout: " "$1" &&
     grep -q -- '\[no-auto-close\]' "$1" &&
-    grep -q -- "sub-issue" "$1"
+    grep -q -- "sub-issue" "$1" &&
+    grep -Eq '^[[:space:]]*0[[:space:]]' "$1" &&
+    grep -Eq '^[[:space:]]*1[[:space:]]' "$1" &&
+    grep -Eq '^[[:space:]]*2[[:space:]]' "$1" &&
+    grep -Eq '^[[:space:]]*3[[:space:]]' "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -716,6 +733,40 @@ jq -n '[[{id: 212, number: 4, state: "closed", state_reason: "completed", closed
 touch "$WORK/fixtures/comments-2.json.fail"
 assert_uncheckable "AC1-09 late failure after flagged Epic #1" "Epic #2|comment|read"
 
+# 09n: decimal-spelled integer count mismatches (2.0), raw NUL byte, invalid JSON 01, and missing Epic body
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":2.0},"body":""}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+assert_uncheckable "AC1-09 decimal-spelled total 2.0 mismatch" "sub-issue|total|count"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":2.0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/comments-1.json"
+assert_uncheckable "AC1-09 decimal-spelled comments 2.0 mismatch" "comment|count"
+
+setup_valid_single_epic
+printf '[[]]\000' > "$WORK/fixtures/epics.json"
+assert_uncheckable "AC1-09 raw NUL byte in response" "NUL|malformed|empty"
+
+setup_valid_single_epic
+printf '[[{"id":01}]]\n' > "$WORK/fixtures/epics.json"
+assert_uncheckable "AC1-09 invalid leading-zero JSON number 01" "JSON|syntax|malformed"
+
+setup_valid_single_epic
+jq -n '[[{
+  id: 109,
+  number: 1,
+  state: "open",
+  comments: 0,
+  repository_url: "https://api.github.com/repos/fixture/repo",
+  sub_issues_summary: {total: 0}
+}]]' > "$WORK/fixtures/epics.json"
+assert_uncheckable "AC1-09 Epic item missing body key" "body|Epic|metadata"
+
 # ---------------------------------------------------------------------------
 # AC1-10: bad CLI arguments -> exit 2, empty stdout, 0 gh calls; -h/--help -> 0
 # ---------------------------------------------------------------------------
@@ -772,8 +823,9 @@ setup_case
 run_sensor --repo fixture/repo
 assert_case "Supporting --repo flag: exits 0" test "$RC" -eq 0
 assert_case "Supporting --repo flag: stderr is empty" test ! -s "$WORK/err"
+assert_case "Supporting --repo flag: exact OK line" test "$OUT" = "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
 
-# PR exclusion, absent sub_issues_summary, ascending Epic order, and neutralization
+# PR exclusion, absent sub_issues_summary, ascending Epic order, NBSP heading, C1 control, and neutralization
 setup_case
 CTRL_BELL="$(printf '\007')"
 jq -n --arg bell "$CTRL_BELL" '[[
@@ -785,9 +837,11 @@ jq -n --arg bell "$CTRL_BELL" '[[
     repository_url: "https://api.github.com/repos/fixture/repo",
     body: ("### Success criteria\n" +
       "- [ ] Fixes #4 and closes: org/repo#12\n" +
-      "- [ ] Resolve https://github.com/org/repo/issues/99\n" +
+      "- [ ] Resolve https://github.com/org/repo/issues/99 and Fixes HTTPS://example.org/a/b/issues/42\n" +
       "- [ ] Keep prefix #4, unclosed #5, and auto_fixes #6 as written\n" +
-      "- [ ] Strip bell" + $bell + "char\tkeep tab\n")
+      "- [ ] Strip bell" + $bell + "and\u0085nel\tkeep tab\n" +
+      "##\u00a0Other NBSP heading\n" +
+      "- [ ] Must not leak after NBSP heading\n")
   },
   {
     id: 902,
@@ -818,9 +872,9 @@ WANT_SUPPORT="$(printf '%s\n' \
   '  disposition required - Deferred from onboarding: Earlier number Epic #2' \
   'Epic #9 (open; 1/1 sub-issues closed; closeout: missing)' \
   '  disposition required - Success criteria: Fixes [no-auto-close] #4 and closes: [no-auto-close] org/repo#12' \
-  '  disposition required - Success criteria: Resolve [no-auto-close] https://github.com/org/repo/issues/99' \
+  '  disposition required - Success criteria: Resolve [no-auto-close] https://github.com/org/repo/issues/99 and Fixes [no-auto-close] HTTPS://example.org/a/b/issues/42' \
   '  disposition required - Success criteria: Keep prefix #4, unclosed #5, and auto_fixes #6 as written' \
-  $'  disposition required - Success criteria: Strip bellchar\tkeep tab' \
+  $'  disposition required - Success criteria: Strip bellandnel\tkeep tab' \
   'plan-health: FLAGGED - 2 of 2 open Epic(s) wrap-up eligible without a fresh closeout record.' \
   'Route each closure decision to the responsible Epic orchestrator session or the human owner; plan-health is read-only and never closes or edits issues.')"
 run_sensor -R fixture/repo
