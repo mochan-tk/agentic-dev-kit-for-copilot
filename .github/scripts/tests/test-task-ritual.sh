@@ -107,14 +107,17 @@ GH_FIXTURES="$CASE" expect_rc 1 "PR body without a task link fails" bash "$GUARD
 # --- onboarding evidence PR is exempt, but only when every signal agrees -----
 # It is the one legitimate PR with no upstream Task: it *is* the deliverable.
 # The exemption needs the mandated title, an adopted scaffold (pinned
-# scaffold-version marker), and a base that still carries CUSTOMIZE markers —
-# so it cannot be claimed by title alone, cannot be claimed inside the
-# template repository itself, and lapses once onboarding merges.
+# scaffold-version marker), and a base whose .github/copilot-instructions.md
+# still carries CUSTOMIZE: markers -- descriptive CUSTOMIZE prose without a
+# colon does not qualify -- so it cannot be claimed by title alone, cannot be
+# claimed inside the template repository itself, and lapses once onboarding
+# merges.
 b64() { printf '%s\n' "$1" | base64 | tr -d '\n'; }
 ADOPTED_CL='{"content":"'"$(b64 '<!-- scaffold-version: repo=o/kit sha=3023fe08aa6161ecdc25c563a774bd51962af038 date=2026-08-11 -->')"'"}'
 TEMPLATE_CL='{"content":"'"$(b64 '<!-- scaffold-version: repo=o/kit sha=unknown date=unknown -->')"'"}'
 UNTUNED_BASE='{"content":"'"$(b64 'CUSTOMIZE: fill this in')"'"}'
 TUNED_BASE='{"content":"'"$(b64 'Real project commands here.')"'"}'
+TUNED_PROSE_BASE='{"content":"'"$(b64 'If CUSTOMIZE markers remain below')"'"}'
 ONBOARD_PR='{"user":{"login":"mochan-tk","type":"User"},"title":"scaffold: onboard my-project","base":{"ref":"main"},"body":"## Task\\n\\nNo Task issue exists yet — this PR *is* the onboarding deliverable. Refs Epic #2"}'
 
 onboarding_case() { # <changelog-fixture> <instructions-fixture> [<pr-json>]
@@ -128,6 +131,9 @@ GH_FIXTURES="$CASE" expect_rc 0 "onboarding PR on an adopted, untuned base is ex
 
 onboarding_case "$ADOPTED_CL" "$TUNED_BASE"
 GH_FIXTURES="$CASE" expect_rc 1 "onboarding-shaped PR on an onboarded base is not exempt" bash "$GUARD" 3
+
+onboarding_case "$ADOPTED_CL" "$TUNED_PROSE_BASE"
+GH_FIXTURES="$CASE" expect_rc 1 "onboarding-shaped PR on a tuned base retaining descriptive CUSTOMIZE prose is not exempt" bash "$GUARD" 3
 
 # The template repository's own marker reads sha=unknown, so a PR here cannot
 # borrow the exemption however it is titled.
