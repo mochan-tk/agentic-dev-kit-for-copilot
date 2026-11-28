@@ -87,7 +87,6 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/plan-health.XXXXXX" 2>/dev/null) \
 [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]] \
   || uncheckable "temporary workspace is unavailable"
 trap 'rm -rf "$WORK_DIR"' EXIT
-WORK_TAG="${WORK_DIR##*.}"
 
 if [[ "$REPO_SET" -eq 1 ]]; then
   REPO_PATH="repos/$REPO"
@@ -100,7 +99,7 @@ api_get() {
   gh api "$@" --method GET
 }
 
-# jq variables ($m, $all, $flen, $orig, $line, $txt, etc.) stay literal for jq.
+# jq variables ($a, $b, $m, $all, $orig, $line, $txt, etc.) stay literal for jq.
 # shellcheck disable=SC2016
 JQ_LIB='
   def is_json_object:
@@ -110,57 +109,89 @@ JQ_LIB='
     then .[$nk]
     else null
     end;
-  def canon_nonneg_int:
+  def dec_trim:
+    sub("\\A0+"; "") | if . == "" then "0" else . end;
+  def dec_cmp($a; $b):
+    if ($a | length) != ($b | length) then (($a | length) - ($b | length))
+    elif $a == $b then 0
+    elif $a < $b then -1
+    else 1
+    end;
+  def dec_add($a; $b):
+    ([$a | explode[] | . - 48] | reverse) as $da
+    | ([$b | explode[] | . - 48] | reverse) as $db
+    | ([($da | length), ($db | length)] | max) as $n
+    | (reduce range(0; $n) as $i (
+        {carry: 0, out: []};
+        (($da[$i] // 0) + ($db[$i] // 0) + .carry) as $s
+        | .carry = (if $s >= 10 then 1 else 0 end)
+        | .out += [($s % 10) + 48]
+      )) as $res
+    | (if $res.carry > 0 then $res.out + [49] else $res.out end | reverse | implode | dec_trim);
+  def dec_sub($a; $b):
+    ([$a | explode[] | . - 48] | reverse) as $da
+    | ([$b | explode[] | . - 48] | reverse) as $db
+    | (reduce range(0; ($da | length)) as $i (
+        {borrow: 0, out: []};
+        (($da[$i] // 0) - ($db[$i] // 0) - .borrow) as $d
+        | if $d < 0 then .borrow = 1 | .out += [$d + 10 + 48]
+          else .borrow = 0 | .out += [$d + 48]
+          end
+      ))
+    | (.out | reverse | implode | dec_trim);
+  def norm_nonneg_int:
     num_lexeme
     | if . == null then null
       else
         (capture("\\A(?<neg>-?)(?<i>0|[1-9][0-9]*)(?:\\.(?<f>[0-9]+))?(?:[eE](?<es>[+-]?)(?<ed>[0-9]+))?\\z") // null) as $m
-        | if $m == null or $m.neg == "-" then null
+        | if $m == null then null
           else
             ($m.i + ($m.f // "")) as $all
-            | if ($all | test("\\A0+\\z")) then "0"
+            | if ($all | test("\\A0+\\z")) then ["0", "0"]
+              elif $m.neg == "-" then null
               else
-                (($m.f // "") | length) as $flen
-                | (($m.ed // "") | sub("\\A0+"; "")) as $ed_clean
-                | if $ed_clean == "" then
-                    if $flen == 0 then $m.i
-                    elif (($m.f // "") | test("\\A0+\\z")) and $m.i != "0" then $m.i
-                    else null
-                    end
-                  elif $m.es == "-" then
-                    if ($ed_clean | length) > 9 then null
-                    else
-                      ($flen + ($ed_clean | tonumber)) as $tfrac
-                      | if $tfrac >= ($all | length) then null
-                        elif ($all[($all | length) - $tfrac:] | test("\\A0+\\z")) then
-                          ($all[0:($all | length) - $tfrac] | sub("\\A0+"; ""))
-                        else null
-                        end
-                    end
+                ($all | sub("\\A0+"; "")) as $nz
+                | ($nz | sub("0+\\z"; "")) as $sig
+                | ((($nz | length) - ($sig | length)) | tostring) as $tz
+                | ((($m.f // "") | length) | tostring) as $flen
+                | (($m.ed // "0") | dec_trim) as $ed
+                | if $m.es == "-" then
+                    dec_add($flen; $ed) as $neg_shift
+                    | if dec_cmp($tz; $neg_shift) >= 0 then [$sig, dec_sub($tz; $neg_shift)]
+                      else null
+                      end
                   else
-                    if ($ed_clean | length) > 6 then null
-                    else
-                      ($ed_clean | tonumber) as $exp
-                      | if $exp >= $flen then
-                          (($all + (("0" * ($exp - $flen)) // "")) | sub("\\A0+"; ""))
-                        else
-                          ($flen - $exp) as $rem
-                          | if ($all[($all | length) - $rem:] | test("\\A0+\\z")) then
-                              ($all[0:($all | length) - $rem] | sub("\\A0+"; ""))
-                            else null
-                            end
-                        end
-                    end
+                    dec_add($tz; $ed) as $pos_shift
+                    | if dec_cmp($pos_shift; $flen) >= 0 then [$sig, dec_sub($pos_shift; $flen)]
+                      else null
+                      end
                   end
               end
           end
       end;
-  def canon_pos_int:
-    canon_nonneg_int | if . == null or . == "0" then null else . end;
+  def norm_pos_int:
+    norm_nonneg_int | if . == null or .[0] == "0" then null else . end;
+  def norm_from_uint:
+    tostring
+    | if . == "0" then ["0", "0"]
+      else
+        (. | sub("0+\\z"; "")) as $sig
+        | [$sig, (((length - ($sig | length)) | tostring))]
+      end;
+  def pos_int_sort_key:
+    norm_pos_int as $p
+    | dec_add(($p[0] | length | tostring); $p[1]) as $dlen
+    | [($dlen | length), $dlen, $p[0]];
+  def format_pos_int:
+    norm_pos_int
+    | if .[1] == "0" then .[0]
+      elif dec_cmp(.[1]; "100000") <= 0 then .[0] + (("0" * (.[1] | tonumber)) // "")
+      else error("issue number exceeds addressable length")
+      end;
   def valid_pos_int:
-    canon_pos_int != null;
+    norm_pos_int != null;
   def valid_nonneg_int:
-    canon_nonneg_int != null;
+    norm_nonneg_int != null;
   def valid_stamp:
     type == "string"
     and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
@@ -202,7 +233,7 @@ CURRENT_NK=""
 fetch_merged_array() {
   local label="$1" endpoint="$2"
   local raw_file="$WORK_DIR/raw.json" utf8_file="$WORK_DIR/utf8.check" lex_file="$WORK_DIR/lex.json"
-  local rc=0 nk_seq=0
+  local rc=0
   : > "$raw_file"
   api_get "$endpoint" --paginate --slurp >"$raw_file" 2>/dev/null || rc=$?
   if [[ "$rc" -ne 0 ]]; then
@@ -231,11 +262,14 @@ fetch_merged_array() {
   ' "$raw_file" >/dev/null 2>&1; then
     uncheckable "$label response has invalid or incomplete page structure"
   fi
-  CURRENT_NK="__ph_num_${WORK_TAG}_${nk_seq}__"
-  while grep -Fq "$CURRENT_NK" "$raw_file"; do
-    nk_seq=$((nk_seq + 1))
-    CURRENT_NK="__ph_num_${WORK_TAG}_${nk_seq}__"
-  done
+  # $ks and $c in the jq filter are jq-scoped bindings over decoded object keys.
+  # shellcheck disable=SC2016
+  CURRENT_NK=$(jq -r '
+    ([.. | objects | keys_unsorted[]] | unique) as $ks
+    | [range(0; ($ks | length) + 1) | "__ph_num_\(.)__" | select(. as $c | ($ks | index($c)) == null)][0]
+  ' "$raw_file" 2>/dev/null) \
+    || uncheckable "$label numeric wrapper key selection failed"
+  [[ -n "$CURRENT_NK" ]] || uncheckable "$label numeric wrapper key is empty"
   # $nk in the jq filter refers to the --arg binding, not a shell variable.
   # shellcheck disable=SC2016
   jq -Rrs --arg nk "$CURRENT_NK" '
@@ -248,7 +282,7 @@ fetch_merged_array() {
   if ! printf '%s\n' "$MERGED_JSON" | jq -e --arg nk "$CURRENT_NK" "$JQ_LIB"'
     type == "array"
     and all(.[]; is_json_object and (.id | valid_pos_int))
-    and ([.[].id | canon_pos_int] | length == (unique | length))
+    and ([.[].id | norm_pos_int] | length == (unique | length))
   ' >/dev/null 2>&1; then
     uncheckable "$label items have missing, invalid, or duplicate id"
   fi
@@ -274,13 +308,13 @@ if ! printf '%s\n' "$CANDIDATE_ITEMS" | jq -e --arg nk "$EPICS_NK" "$JQ_LIB"'
       )
     )
   )
-  and ([.[].number | canon_pos_int] | length == (unique | length))
+  and ([.[].number | norm_pos_int] | length == (unique | length))
 ' >/dev/null 2>&1; then
   uncheckable "open Epic item failed metadata, body, or sub_issues_summary validation"
 fi
 
 EPICS_JSON=$(printf '%s\n' "$CANDIDATE_ITEMS" | jq --arg nk "$EPICS_NK" "$JQ_LIB"'
-  sort_by(.number | canon_pos_int | [length, .])
+  sort_by(pos_int_sort_key)
 ')
 OPEN_COUNT=$(printf '%s\n' "$EPICS_JSON" | jq 'length')
 
@@ -289,12 +323,13 @@ REPORT_LINES=""
 
 for ((idx = 0; idx < OPEN_COUNT; idx++)); do
   epic_json=$(printf '%s\n' "$EPICS_JSON" | jq -c ".[$idx]")
-  epic_num=$(printf '%s\n' "$epic_json" | jq -r --arg nk "$EPICS_NK" "$JQ_LIB"' .number | canon_pos_int')
-  epic_comments=$(printf '%s\n' "$epic_json" | jq -r --arg nk "$EPICS_NK" "$JQ_LIB"' .comments | canon_nonneg_int')
-  expected_total=$(printf '%s\n' "$epic_json" | jq -r --arg nk "$EPICS_NK" "$JQ_LIB"'
+  epic_num=$(printf '%s\n' "$epic_json" | jq -r --arg nk "$EPICS_NK" "$JQ_LIB"' .number | format_pos_int' 2>/dev/null) \
+    || uncheckable "open Epic item number exceeds addressable length"
+  epic_comments_norm=$(printf '%s\n' "$epic_json" | jq -c --arg nk "$EPICS_NK" "$JQ_LIB"' .comments | norm_nonneg_int')
+  expected_total_norm=$(printf '%s\n' "$epic_json" | jq -c --arg nk "$EPICS_NK" "$JQ_LIB"'
     if (has("sub_issues_summary") and (.sub_issues_summary | is_json_object) and (.sub_issues_summary | has("total")))
-    then (.sub_issues_summary.total | canon_nonneg_int)
-    else "none"
+    then (.sub_issues_summary.total | norm_nonneg_int)
+    else null
     end
   ')
 
@@ -302,9 +337,10 @@ for ((idx = 0; idx < OPEN_COUNT; idx++)); do
   SUB_NK="$CURRENT_NK"
   SUB_JSON="$MERGED_JSON"
   sub_total=$(printf '%s\n' "$SUB_JSON" | jq 'length')
+  sub_total_norm=$(printf '%s\n' "$sub_total" | jq -c --arg nk "$SUB_NK" "$JQ_LIB"' norm_from_uint')
 
-  if [[ "$expected_total" != "none" && "$sub_total" != "$expected_total" ]]; then
-    uncheckable "Epic #$epic_num enumerated sub-issue count ($sub_total) does not match sub_issues_summary.total ($expected_total)"
+  if [[ "$expected_total_norm" != "null" && "$sub_total_norm" != "$expected_total_norm" ]]; then
+    uncheckable "Epic #$epic_num enumerated sub-issue count ($sub_total) does not match sub_issues_summary.total"
   fi
 
   if ! printf '%s\n' "$SUB_JSON" | jq -e --arg nk "$SUB_NK" "$JQ_LIB"'
@@ -344,9 +380,10 @@ for ((idx = 0; idx < OPEN_COUNT; idx++)); do
   COMMENTS_NK="$CURRENT_NK"
   COMMENTS_JSON="$MERGED_JSON"
   comment_count=$(printf '%s\n' "$COMMENTS_JSON" | jq 'length')
+  comment_count_norm=$(printf '%s\n' "$comment_count" | jq -c --arg nk "$COMMENTS_NK" "$JQ_LIB"' norm_from_uint')
 
-  if [[ "$comment_count" != "$epic_comments" ]]; then
-    uncheckable "Epic #$epic_num enumerated comment count ($comment_count) does not match Epic comments count ($epic_comments)"
+  if [[ "$comment_count_norm" != "$epic_comments_norm" ]]; then
+    uncheckable "Epic #$epic_num enumerated comment count ($comment_count) does not match Epic comments count"
   fi
 
   if ! printf '%s\n' "$COMMENTS_JSON" | jq -e --arg nk "$COMMENTS_NK" "$JQ_LIB"'
@@ -394,13 +431,14 @@ for ((idx = 0; idx < OPEN_COUNT; idx++)); do
             | (if (has("state_reason") | not) or .state_reason == null then "none" else .state_reason end) as $sr
             | select($sr != "completed")
             | (.repository_url | repo_from_url) as $sub_repo
-            | (.number | canon_pos_int) as $snum
+            | (.number | format_pos_int) as $snum
             | (if ($sub_repo | ascii_downcase) == $epic_repo then "#\($snum)" else "\($sub_repo)#\($snum)" end) as $ref
             | "  review - sub-issue \($ref) state_reason: \($sr)"
           )
         ]
       | join("\n")
-    ')
+    ' 2>/dev/null) \
+    || uncheckable "Epic #$epic_num sub-issue number exceeds addressable length"
   REPORT_LINES+="${block}"$'\n'
 done
 
