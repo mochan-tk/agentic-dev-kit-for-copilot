@@ -120,6 +120,63 @@ of the record, not a build. Reading the record *is* the check, never a way
 around it — an absent or hand-waved evidence table still goes back to the
 child with one instruction: record first.
 
+## Copilot code review evidence (optional)
+
+Requesting Copilot code review is optional layer 3 input, used only where it
+is enabled and the requester is authorized to spend review quota, because a
+manual request bills the requesting GitHub user
+(https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/copilot-code-review).
+`.github/scripts/copilot-review.sh` never enables automatic reviews, changes
+settings or rulesets, approves, or merges.
+
+1. Observe current state (GET-only):
+   `bash .github/scripts/copilot-review.sh status --pr <n> [-R <owner/repo>]`
+2. Preview a request without sending a POST (GET-only by default):
+   `bash .github/scripts/copilot-review.sh request --pr <n> [-R <owner/repo>] [--effort <lite|balanced|max|adaptive>]`
+3. Send one request only under explicit authorization and never retry it:
+   add `--execute` (`POST /repos/{owner}/{repo}/pulls/{pull_number}/copilot-code-review`,
+   https://docs.github.com/en/rest/pulls/copilot-code-review), then observe
+   again with `status`. A pending request answers HTTP `409`; requesting on a
+   head that already has a completed review asks for another review and can be
+   billed again.
+
+| Command | `state` | Exit | Meaning |
+|---|---|---|---|
+| `status` | `completed` | `0` | Counted Copilot review covers current `head_sha` |
+| `status` | `requested` | `1` | Copilot review is pending in `requested_reviewers` |
+| `status` | `stale` | `1` | Counted Copilot reviews exist only for older commits |
+| `status` | `not-requested` | `1` | Neither a counted review nor a pending request exists |
+| `request --execute` | `requested` | `0` | Request accepted (`201`) or already pending (`409`) |
+| `request --execute` | `unavailable` | `1` | Non-2xx refusal (`http_status` and `reason` emitted) |
+
+Exit `2` is a usage or dependency error; exit `3` is uncheckable (read error,
+malformed payload, head race, repository mismatch, reviewer identity
+disagreement, or unknown POST outcome) and is never a pass.
+
+- **PR evidence fields:** record the `key=value` lines naming `head_sha`,
+  `effort_requested` (`default` when `--effort` was omitted; `unknown` when
+  the request was not made through the helper), `effort_observed`
+  (`unobserved` when absent; it can differ from the requested effort), the
+  observed `state`, `review_state` verbatim, and for `unavailable` also
+  `http_status` and `reason`. Record the `key=value` lines, not review prose
+  ("Reference, don't paste").
+- **Head binding:** only `completed` for the current `head_sha` says that a
+  Copilot review exists for this head. A `stale` review covers an older commit
+  and never counts for the current head; a new push makes an earlier review
+  `stale`. After a re-request on an already reviewed head, `completed` can
+  still describe the earlier review, so it is not proof that the new request
+  finished or which effort it used.
+- **Provider distinction:** only a PR review object with
+  `is_copilot_code_review` true and author
+  `copilot-pull-request-reviewer[bot]` counts. Codex or other bot comments and
+  reviews, and human reviews, are other providers and are never recorded as
+  Copilot code review; a disagreement between those identity fields is
+  uncheckable (exit `3`).
+- **Advisory policy:** Copilot findings and `review_state` stay advisory.
+  `APPROVED` is at most a review approval under `Approval terms` above, never
+  acceptance or merge authority, and no state here replaces deterministic CI
+  or human acceptance.
+
 ## Pre-PR checklist (implementer)
 
 1. Run every command in the Task issue's **Verification** section; capture
