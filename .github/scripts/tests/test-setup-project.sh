@@ -496,6 +496,80 @@ else
   t_fail "undated output is pure ASCII (rc=$rc)"
 fi
 
+# --- undated preserves UTF-8 issue titles while keeping script text ASCII --
+cat > "$WORK/items-utf8-title.json" <<'JSON'
+{
+  "items": [
+    {
+      "id": "PVTI_12",
+      "kind": "Task",
+      "labels": ["type:task"],
+      "repository": "https://github.com/o/r",
+      "status": "Todo",
+      "title": "Caf\u00e9\tmenu\ncheck",
+      "content": {
+        "body": "",
+        "number": 12,
+        "repository": "o/r",
+        "title": "Caf\u00e9\tmenu\ncheck",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/12"
+      }
+    },
+    {
+      "id": "PVTI_other_u",
+      "kind": "Task",
+      "repository": "https://github.com/other/repo",
+      "status": "Todo",
+      "title": "Other repo item",
+      "content": {
+        "body": "",
+        "number": 99,
+        "repository": "other/repo",
+        "title": "Other repo item",
+        "type": "Issue",
+        "url": "https://github.com/other/repo/issues/99"
+      }
+    },
+    {
+      "id": "PVTI_draft_u",
+      "status": "Todo",
+      "title": "Draft scratch",
+      "content": {
+        "body": "",
+        "id": "DI_2",
+        "title": "Draft scratch",
+        "type": "DraftIssue"
+      }
+    }
+  ],
+  "totalCount": 3
+}
+JSON
+: > "$WORK/utf8-list.log"
+: > "$WORK/utf8-add.log"
+: > "$WORK/utf8-edit.log"
+: > "$WORK/utf8-field.log"
+out=$(run_undated "$WORK/items-utf8-title.json" "$WORK/utf8-list.log" \
+  "$WORK/utf8-add.log" "$WORK/utf8-edit.log" "$WORK/utf8-field.log")
+rc=$?
+cafe_title=$(printf 'Caf\303\251 menu check')
+want_utf8=$(printf '#12  kind=Task  start=-  target=-  %s\nNote: 1 item(s) from other repositories skipped.\nNote: 1 draft item(s) have no issue number and are not listed.\n1 issue(s) on project #6 lack a Start or Target date.' "$cafe_title")
+framed_only=$(printf '%s\n' "$out" | LC_ALL=C sed "s/$cafe_title//g")
+if [ "$rc" -eq 0 ] \
+   && [ "$out" = "$want_utf8" ] \
+   && printf '%s\n' "$out" | LC_ALL=C grep -q '[^ -~]' \
+   && [ -n "$framed_only" ] \
+   && ! printf '%s\n' "$framed_only" | LC_ALL=C grep -q '[^ -~]' \
+   && [ ! -s "$WORK/utf8-add.log" ] \
+   && [ ! -s "$WORK/utf8-edit.log" ] \
+   && [ ! -s "$WORK/utf8-field.log" ]; then
+  t_ok "undated preserves verbatim UTF-8 issue titles while keeping script-generated text ASCII"
+else
+  t_fail "undated preserves verbatim UTF-8 issue titles while keeping script-generated text ASCII (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
 # --- undated exits 0 when zero issues are undated and resolves repo default
 : > "$WORK/undated-empty-list.log"
 : > "$WORK/undated-empty-add.log"
