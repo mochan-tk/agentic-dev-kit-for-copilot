@@ -226,8 +226,7 @@ give the adopter something to review during it:
    The legacy no-`--profile` path still promotes in place with
    `.github/scripts/setup-ruleset.sh --enforcement active`.
 
-   Read-back (row-based, recorded in the evidence log when a ruleset was
-   created or updated): run
+   Read-back (row-based, when a ruleset was created or updated): run
    `gh api repos/<owner>/<repo>/rulesets --jq '.[] | {id, name, enforcement}'`,
    then `gh api repos/<owner>/<repo>/rulesets/<id>` to confirm
    `enforcement`, `bypass_actors`, `required_approving_review_count`
@@ -238,10 +237,14 @@ give the adopter something to review during it:
    only the exit code: a disabled ruleset reports `OFF` branch-rule rows
    and exits 1 by design, and an eligible organization-owned repository
    without a configured merge queue exits 3. Never enable enforcement
-   without consent to reach exit 0. On **Skip** or an API refusal that
-   leaves no ruleset `<id>`, skip `/rulesets/<id>`, record the choice or
-   refusal (and whether `SCAFFOLD_GOVERNANCE_PROFILE` was written) in the
-   evidence log, and carry the undone protection into P6's Deferred from
+   without consent to reach exit 0.
+
+   Record the profile and enforcement choice, the `setup-ruleset.sh`
+   script output, and the applicable row-based read-back in the evidence
+   log. On **Skip** or an API refusal that leaves no ruleset `<id>`, skip
+   `/rulesets/<id>`, record the choice, any script/refusal output (and
+   whether `SCAFFOLD_GOVERNANCE_PROFILE` was written) in the evidence log
+   the same way, and carry the undone protection into P6's Deferred from
    onboarding ledger. An API refusal never blocks onboarding.
 3. Draft the **phase Epics** on GitHub from the stated goal and the
    handed-over material, using the Epic form fields (outcome, success

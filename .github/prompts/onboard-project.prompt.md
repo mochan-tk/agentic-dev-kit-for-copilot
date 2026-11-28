@@ -49,9 +49,13 @@ Optional context from me: ${input:notes}
    `.github/scripts/governance-status.sh -R <owner>/<repo>`, adding
    `--profile solo` on the legacy no-variable path, where disabled
    rulesets exit 1 with `OFF` rows by design and eligible org repos
-   without a merge queue exit 3; on Skip or API refusal, record the
-   outcome and carry it to P6's deferred ledger) without enabling
-   enforcement I did not approve, draft the phase Epics from my goal and material (one per phase,
+   without a merge queue exit 3) without enabling enforcement I did not
+   approve, record my profile and enforcement choice, the
+   `setup-ruleset.sh` output, and the applicable read-back in the
+   evidence log (on Skip or API refusal without a ruleset `<id>`, skip
+   `/rulesets/<id>`, record the choice/refusal and whether
+   `SCAFFOLD_GOVERNANCE_PROFILE` was written in the evidence log, and
+   carry the undone protection to P6's deferred ledger), draft the phase Epics from my goal and material (one per phase,
    siblings never nested, `blocked-by` in order, coarse, draft-marked, no
    decomposition, decomposition pointer at the end of the first
    phase's body), and give me their URLs to review while you verify.
