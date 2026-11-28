@@ -853,6 +853,34 @@ setup_valid_single_epic
 printf '[[{"id":309,"body":"## Epic closeout: above U+10FFFF \364\220\200\200 here","created_at":"2026-11-01T00:00:00Z"}]]\n' > "$WORK/fixtures/comments-1.json"
 assert_uncheckable "AC1-09 invalid UTF-8 above U+10FFFF (0xF4 0x90 0x80 0x80) in comment" "UTF-8|encoding|malformed"
 
+# 09q: signed-zero IDs, large-exponent duplicate IDs, negative-exponent non-integers, and escaped-key spoofing
+for bad_z_id in '-0' '-0.0'; do
+  setup_valid_single_epic
+  printf '[[{"id":%s,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":""}]]\n' "$bad_z_id" > "$WORK/fixtures/epics.json"
+  assert_uncheckable "AC1-09 signed-zero Epic id ($bad_z_id) rejected" "id|Epic|metadata"
+done
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":2,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+cat > "$WORK/fixtures/comments-1.json" <<'JSON'
+[[{"id":1e1000000,"body":"first","created_at":"2026-10-31T11:00:00Z"},{"id":10e999999,"body":"## Epic closeout: dup","created_at":"2026-10-31T12:00:00Z"}]]
+JSON
+assert_uncheckable "AC1-09 duplicate comment id at large exponent (1e1000000 vs 10e999999)" "id|duplicate|comment"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":1e-1000000000000,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 negative-exponent fractional id (1e-1000000000000)" "id|Epic|metadata"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":{"\u005f_ph_num_0__":"2"},"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 escaped-key object id cannot spoof numeric wrapper" "id|Epic|metadata"
+
 # ---------------------------------------------------------------------------
 # AC1-10: bad CLI arguments -> exit 2, empty stdout, 0 gh calls; -h/--help -> 0
 # ---------------------------------------------------------------------------
@@ -885,6 +913,41 @@ assert_case "AC1-10 missing gh dependency: exits 2" test "$RC" -eq 2
 assert_case "AC1-10 missing gh dependency: stdout is empty" test ! -s "$WORK/out"
 assert_case "AC1-10 missing gh dependency: stderr is non-empty" test -s "$WORK/err"
 
+WANT_HELP="$(cat <<'EOF'
+Usage:
+  plan-health.sh [-R owner/repo]
+    -R, --repo owner/repo  Target repository. Default: the literal REST placeholders
+                           repos/{owner}/{repo}, resolved by gh from the current
+                           directory's repository (or GH_REPO).
+    -h, --help             Print usage on stdout and exit 0 without any GitHub call.
+
+Behavior:
+  Strictly read-only and GET-only (REST GET via gh api --paginate --slurp).
+  Never closes, edits, comments on, or labels any issue or pull request.
+
+  Checks sub-issue state on open issues labeled type:epic (pull-request merge
+  state is not queried separately). An open Epic is wrap-up eligible iff it has
+  at least one sub-issue and every sub-issue has state == "closed". Epics with
+  zero sub-issues or any open sub-issue are not flagged.
+
+  Closeout marker and freshness rule:
+  A valid closeout record is an Epic comment whose body begins on line 1 with
+  the literal prefix "## Epic closeout: " (no leading blank line or greeting)
+  and whose created_at is >= max(closed_at) across all sub-issues of that Epic.
+
+  Link hygiene:
+  Script-authored lines always place #<n> ahead of state words, and echoed
+  checklist text neutralizes auto-closing keywords before issue or URL
+  references by inserting "[no-auto-close] ".
+
+Exit codes:
+  0  No open Epic is flagged (including zero open Epics)
+  1  At least one open Epic is wrap-up eligible without a fresh closeout record
+  2  Bad CLI usage or missing dependency (gh, jq)
+  3  Uncheckable: failed, incomplete, or malformed API read (stdout is empty)
+EOF
+)"
+
 for hflag in -h --help; do
   setup_case
   run_sensor "$hflag"
@@ -893,6 +956,7 @@ for hflag in -h --help; do
   assert_case "AC1-10 $hflag: zero gh calls" test "$CASE_CALLS" -eq 0
   assert_case "AC1-10 $hflag: documents GET-only, marker, neutralization, and exit codes" \
     help_has_required_terms "$WORK/out"
+  assert_stdout_exact "AC1-10 $hflag: exact help stdout" "$WANT_HELP"
 done
 
 # ---------------------------------------------------------------------------
@@ -1033,6 +1097,48 @@ run_sensor -R fixture/repo
 assert_case "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: exits 1" test "$RC" -eq 1
 assert_case "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: stderr is empty" test ! -s "$WORK/err"
 assert_stdout_exact "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: exact output" "$WANT_BIG_UTF8"
+
+# Supporting: unbounded positive integer exponent id (1e1000000) and signed-zero non-negative counts (-0, -0.0)
+setup_case
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[
+  {
+    "id": 1e1000000,
+    "number": 1,
+    "state": "open",
+    "comments": -0,
+    "repository_url": "https://api.github.com/repos/fixture/repo",
+    "sub_issues_summary": {"total": -0.0},
+    "body": ""
+  }
+]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+run_sensor -R fixture/repo
+assert_case "Supporting 1e1000000 Epic id and signed-zero counts (-0, -0.0): exits 0" test "$RC" -eq 0
+assert_case "Supporting 1e1000000 Epic id and signed-zero counts (-0, -0.0): stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "Supporting 1e1000000 Epic id and signed-zero counts (-0, -0.0): exact OK line" "$WANT_OK_1"
+
+# Separate checks so both 1e1000000 id and signed-zero counts prove independent acceptance
+setup_case
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id": 1e1000000, "number": 1, "state": "open", "comments": 0, "repository_url": "https://api.github.com/repos/fixture/repo", "sub_issues_summary": {"total": 0}, "body": ""}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+run_sensor -R fixture/repo
+assert_case "Supporting 1e1000000 Epic id alone: exits 0" test "$RC" -eq 0
+assert_case "Supporting 1e1000000 Epic id alone: stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "Supporting 1e1000000 Epic id alone: exact OK line" "$WANT_OK_1"
+
+setup_case
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id": 1, "number": 1, "state": "open", "comments": -0, "repository_url": "https://api.github.com/repos/fixture/repo", "sub_issues_summary": {"total": -0.0}, "body": ""}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+run_sensor -R fixture/repo
+assert_case "Supporting signed-zero counts (-0, -0.0) alone: exits 0" test "$RC" -eq 0
+assert_case "Supporting signed-zero counts (-0, -0.0) alone: stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "Supporting signed-zero counts (-0, -0.0) alone: exact OK line" "$WANT_OK_1"
 
 # ---------------------------------------------------------------------------
 # AC1-11: cumulative call-log GET-only proof & global link-hygiene check
