@@ -262,6 +262,140 @@ inherit what this one learned.
 
 ### Unreleased
 
+- Onboarding's branch-protection consent step now exposes the existing
+  governance profiles. [That step][onboarding-profile-consent-skill] in
+  `.github/skills/project-onboarding/SKILL.md` and its
+  [prompt counterpart][onboarding-profile-consent-prompt] in
+  `.github/prompts/onboard-project.prompt.md` compare the legacy default
+  (no `--profile`), `single-maintainer`, `solo`, and `team` by required
+  pull request, required status checks, required approving reviews, bypass
+  actors, and the `SCAFFOLD_GOVERNANCE_PROFILE` Actions variable write, and
+  state the caveats at the point of choice (Free-plan private-repository
+  refusal, `team` before the first default-branch CI run, and
+  `single-maintainer` with "Enable now" before CI is green). They give the
+  exact `setup-ruleset.sh` invocation for "Enable now" and for "Create
+  disabled, review later" ("Skip" runs nothing), note that later CLI
+  activation needs `--reconcile` for a profile-created ruleset while the
+  legacy path still promotes in place, and, when a ruleset was created or
+  updated, require a row-based read-back through `gh api` and
+  `governance-status.sh` without enabling enforcement the adopter did not
+  approve. Both files are engine-refreshed by `--upgrade`, so no manual
+  migration is needed. `setup-ruleset.sh` and `governance-status.sh` are
+  unchanged, the legacy default still applies when no profile is chosen,
+  and no existing adopter, ruleset, or Actions variable is migrated
+  automatically (mochan-tk/agentic-dev-kit-for-copilot#208, PR
+  mochan-tk/agentic-dev-kit-for-copilot#224).
+
+- The Task-ritual wall's onboarding-evidence exemption now requires a
+  literal `CUSTOMIZE:` marker. `.github/scripts/check-task-ritual.sh`
+  exempts a `scaffold: onboard <project>` PR only while
+  `.github/copilot-instructions.md` on the PR base still contains the text
+  `CUSTOMIZE:`, matched as a
+  [literal string][ritual-customize-marker-predicate]. Descriptive prose that
+  mentions CUSTOMIZE without the colon no longer keeps an already-onboarded
+  base exempt, so such a PR is held to the full start ritual; the pinned
+  scaffold-version and title conditions are unchanged, and a genuinely
+  untuned adopted base keeps the exemption. The script is engine-refreshed
+  by `--upgrade`, so no manual migration is needed
+  (mochan-tk/agentic-dev-kit-for-copilot#214, PR
+  mochan-tk/agentic-dev-kit-for-copilot#217, derived from #182).
+
+[onboarding-profile-consent-skill]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/901a0117b6815811bebe50ddc501c9227de12686/.github/skills/project-onboarding/SKILL.md?plain=1#L168-L248
+[onboarding-profile-consent-prompt]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/901a0117b6815811bebe50ddc501c9227de12686/.github/prompts/onboard-project.prompt.md?plain=1#L29-L58
+[ritual-customize-marker-predicate]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/30e0379caf06384e11a00f36c541382d054c0010/.github/scripts/check-task-ritual.sh#L170
+
+- `AGENTS.md` section 4 no longer points at a dangling activation gate for
+  stacked PRs. The clause `activation gated by #89`, which cited an
+  unrelated pull request, is replaced by an explicit statement that stacked
+  PRs are not adopted, pending the stacked-PRs formalization decision
+  tracked in mochan-tk/agentic-dev-kit-for-copilot#202, which `AGENTS.md`
+  links by its full URL. The layer-shape wording around it is unchanged
+  and stacked PRs stay unadopted (#194, PR
+  mochan-tk/agentic-dev-kit-for-copilot#223).
+
+#### Migration: stacked-PRs gate in preserved AGENTS.md
+
+Upgrades **preserve** an existing `AGENTS.md`, so its section 4 keeps the
+dangling `activation gated by #89` clause until aligned by hand. In an
+adopting repository that bare number reads as the adopter's own issue or
+pull request, never the kit's:
+
+1. Open the preserved `AGENTS.md` and locate the sentence that begins
+   `Stacked PRs = N sequential workers` in section 4 (Unit of work).
+2. Compare it with
+   [lines 52-53 at the merge commit][migration-agents-stacked-prs-gate] and
+   replace only the clause `activation gated by #89` with this text:
+   `not adopted -- pending the [stacked-PRs formalization decision](https://github.com/mochan-tk/agentic-dev-kit-for-copilot/issues/202)`
+3. Keep the full URL (a bare issue number would again read as a local
+   one), the layer-shape wording, and any adopter-specific wording
+   unchanged. The edit stays inside the existing sentence and does not
+   adopt stacked PRs.
+4. Land the change through your normal reviewed PR, then run
+   `bash .github/scripts/check-copilot-surface.sh` and
+   `bash .github/scripts/check-md-links.sh`; both should exit 0.
+
+[migration-agents-stacked-prs-gate]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/779f30d7478c0520810022e16ac5c441abcbd94a/AGENTS.md?plain=1#L52-L53
+
+- Review and verification wording now separates what the platform can do
+  from kit policy. `.github/instructions/code-review.instructions.md`
+  (mechanism table and check 6) and `.github/skills/verification/SKILL.md`
+  state that, since 2026-10-28 (GA), a Copilot `APPROVED` review counts
+  toward required approvals where an admin turns approvals on in Copilot
+  code review settings at the enterprise, organization, or repository
+  level (off by default, not API-exposed, and outside the kit's rulesets
+  and governance sensors). Kit policy is unchanged but is now written as
+  policy, not as a product limitation: AI findings and approvals stay
+  advisory and never replace deterministic CI checks or human acceptance.
+  The verification skill adds "Approval terms", which keeps review
+  approval, workflow-run approval, acceptance, and merge authority apart,
+  and its human-review layer now gives the profile-dependent required
+  approving-review count (`solo` and `team`: one; `single-maintainer`:
+  zero). No ruleset, setting, script, or default changes, and whether a
+  governance profile lets a Copilot approval satisfy merge requirements
+  remains a separate decision (#190, PR
+  mochan-tk/agentic-dev-kit-for-copilot#222).
+
+#### Migration: approval wording in preserved code-review instructions
+
+Upgrades refresh `.github/skills/verification/SKILL.md` but **preserve** an
+existing `.github/instructions/code-review.instructions.md`, so its
+mechanism table and check 6 (Code defects) keep the older wording, which
+presents "never satisfy required approval" as a product fact, until
+aligned by hand. This note is **additive** to the check 1 (Evidence) note
+under "Migration: preserved code-review instructions" below (pinned to
+`c1256c301d6fe9160749e9c423a5998e2b928d94`): apply both, in either order.
+That note's "keep checks 2-7 ... unchanged" described its own change only;
+this change also updates check 6 and the mechanism-table rows named here.
+If your adopted version predates the mechanism-assignment change under
+"Other unreleased changes" (#76), port the relevant parts of that change
+first; if your project renamed or reorganized these passages, apply the
+wording to their local equivalents.
+
+1. Open the preserved `.github/instructions/code-review.instructions.md`.
+2. In the mechanism table, compare the **Copilot code review** row with
+   [line 17 at the merge commit][migration-code-review-copilot-row] and the
+   **Human + ruleset** row with
+   [line 19][migration-code-review-human-row]; replace only the "Does not
+   own" cell of the former and the "Owns" cell of the latter.
+3. Compare check 6 (**Code defects**) with
+   [lines 74-84 at the merge commit][migration-code-review-check-6] and
+   replace only its final sentence
+   (`AI findings are advisory; they never satisfy required approval.`)
+   with the dated capability statement, the kit-policy sentence, and the
+   "Approval terms" pointer shown there.
+4. Keep check 1 as aligned by the earlier note, checks 2-5 and 7, and any
+   adopter-specific wording unchanged. The relative link
+   `../skills/verification/SKILL.md` in check 6 points at the refreshed
+   skill, which defines "Approval terms".
+5. Land the change through your normal reviewed PR, then run
+   `bash .github/scripts/check-copilot-surface.sh`,
+   `bash .github/scripts/check-md-links.sh`, and
+   `bash .github/scripts/check-escalation-wording.sh`; all should exit 0.
+
+[migration-code-review-copilot-row]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/f7380fe36881ccbe8f005af99424f141c11b72d6/.github/instructions/code-review.instructions.md?plain=1#L17
+[migration-code-review-human-row]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/f7380fe36881ccbe8f005af99424f141c11b72d6/.github/instructions/code-review.instructions.md?plain=1#L19
+[migration-code-review-check-6]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/f7380fe36881ccbe8f005af99424f141c11b72d6/.github/instructions/code-review.instructions.md?plain=1#L74-L84
+
 - Review Task-link rule now accepts `Refs #<n>`. The custom `reviewer`
   (step 1) and code-review check 1 (Evidence) follow `AGENTS.md` section 4
   and Post-merge acceptance in `.github/skills/session-orchestration/SKILL.md`:
