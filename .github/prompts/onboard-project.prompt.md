@@ -26,9 +26,32 @@ Optional context from me: ${input:notes}
    supports it) files attached to a follow-up chat message.
    Wait for my answers and any material. Then close P2: bootstrap the
    canonical labels (`.github/scripts/setup-labels.sh`), ask my consent
-   to enable branch protection now (state the admin PR-only bypass and
-   Free-plan caveats) and run `.github/scripts/setup-ruleset.sh` per my
-   answer, draft the phase Epics from my goal and material (one per phase,
+   for branch protection: show me the skill's profile comparison (legacy
+   default without `--profile`, `single-maintainer`, `solo`, `team`:
+   required PR, required status checks, required approving reviews - PR
+   `APPROVED` review count from a human or enabled Copilot code review,
+   distinct from workflow-run `action_required` approval, human Task
+   acceptance, and merge authority - bypass actors, the
+   `SCAFFOLD_GOVERNANCE_PROFILE` Actions variable write, Free-plan
+   private-repo refusal potentially leaving that variable recorded when
+   `--profile` was passed, `team` refusing before the first default-branch
+   CI run, and the `single-maintainer` + Enable now P5 documented-red
+   deadlock), let me choose a profile (none keeps the legacy default) and
+   Enable now / Create disabled, review later / Skip, run
+   `.github/scripts/setup-ruleset.sh` exactly as the skill specifies
+   (`--profile <p> --enforcement active` or `--enforcement active` for
+   Enable now; `--profile <p>` or bare `setup-ruleset.sh` for Create
+   disabled, review later; later CLI activation via
+   `--profile <p> --reconcile --enforcement active` vs legacy
+   `--enforcement active`; nothing on Skip), and when a ruleset was
+   created or updated read it back row by row
+   (`gh api repos/<owner>/<repo>/rulesets/<id>` plus
+   `.github/scripts/governance-status.sh -R <owner>/<repo>`, adding
+   `--profile solo` on the legacy no-variable path, where disabled
+   rulesets exit 1 with `OFF` rows by design and eligible org repos
+   without a merge queue exit 3; on Skip or API refusal, record the
+   outcome and carry it to P6's deferred ledger) without enabling
+   enforcement I did not approve, draft the phase Epics from my goal and material (one per phase,
    siblings never nested, `blocked-by` in order, coarse, draft-marked, no
    decomposition, decomposition pointer at the end of the first
    phase's body), and give me their URLs to review while you verify.

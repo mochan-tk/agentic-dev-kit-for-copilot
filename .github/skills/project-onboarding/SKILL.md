@@ -165,23 +165,84 @@ give the adopter something to review during it:
 1. Run `.github/scripts/setup-labels.sh` (idempotent; the installer never
    writes to GitHub — this is where the canonical label set is
    bootstrapped). Record its output in the evidence log.
-2. Ask the branch-protection consent question — one question, three
-   choices — then act on the answer immediately with
-   `.github/scripts/setup-ruleset.sh` (idempotent: it promotes an
-   existing same-name ruleset's enforcement instead of duplicating).
-   The question text must state both caveats: repository admins keep an
-   explicit, audited *pull-request-only* bypass button (that is how a
-   solo adopter merges their own PRs — self-approval is impossible —
-   while direct pushes stay blocked), and private repositories on a
-   Free plan are refused by the rulesets API.
-   - **Enable now** (recommended) — run with `--enforcement active`.
-   - **Create disabled, review later** — run with the default; enabling
-     happens in Settings → Rules → Rulesets or by re-running with
-     `--enforcement active`.
-   - **Skip** — run nothing; note the command for later.
-   Record the choice and the script output in the evidence log. An API
-   refusal (Free-plan private repo) is recorded the same way and never
-   blocks onboarding.
+2. Ask the branch-protection consent question - one question combining a
+   governance profile choice and an enforcement choice - then act on the
+   answer immediately with `.github/scripts/setup-ruleset.sh`. Present
+   this comparison in plain words (no scaffold paths in the question
+   itself):
+
+   | | Legacy default (no `--profile`) | `single-maintainer` | `solo` | `team` |
+   |---|---|---|---|---|
+   | Required pull request | yes | yes | yes | yes, plus stale-review dismissal, code-owner review, last-push approval, and thread resolution |
+   | Required status checks | yes (4 CI wall jobs) | yes (4 CI wall jobs) | yes (4 CI wall jobs) | yes, strict and pinned to a single verified check-run issuer |
+   | Required approving reviews | 1 | 0 | 1 | 1 |
+   | Bypass actors | repository admin, pull-request-only | none | repository admin, pull-request-only | repository admin, pull-request-only |
+   | Actions variable `SCAFFOLD_GOVERNANCE_PROFILE` | not written | written as `single-maintainer` | written as `solo` | written as `team` |
+
+   The question must also state:
+   - Private repositories on a Free plan are refused by the rulesets API.
+     With `--profile`, the Actions variable is written before the ruleset
+     request, so an API refusal can leave `SCAFFOLD_GOVERNANCE_PROFILE`
+     recorded without a ruleset; record both facts in the evidence log.
+   - `team` refuses before the first CI run on the default branch, because
+     it needs existing check runs to pin the issuer (and eligible
+     organization-owned repositories also expect a merge queue); pick
+     another profile or wait for green CI.
+   - `single-maintainer` has no admin bypass: choosing **Enable now**
+     before CI gates are green blocks merging a documented-red onboarding
+     evidence PR (P5). **Create disabled, review later**, then activating
+     after CI is green, avoids that deadlock.
+   - The admin pull-request-only bypass (legacy default, `solo`, `team`)
+     is an explicit, audited button (that is how a solo adopter merges
+     their own PRs when an approving review is required, since
+     self-approval is impossible); direct pushes stay blocked.
+   - "Required approving reviews" means GitHub PR **review approvals**
+     (PR reviews in `APPROVED` state, from a human or - if enabled in
+     enterprise, organization, or repository Copilot code review
+     settings - Copilot) counted by the ruleset; it is distinct from
+     **workflow-run approval** (authorizing an Actions run held at
+     `action_required`), **acceptance** (human owner/reviewer judgment
+     that the Task's objective, evidence, and scope are met), and
+     **merge authority** (executing the merge once ruleset checks and
+     applicable acceptance/owner authorization are satisfied).
+   - If the adopter picks no profile, keep the legacy default (omit
+     `--profile`). Never migrate an existing ruleset automatically.
+
+   Enforcement choices (`<p>` = chosen profile):
+   - **Enable now** - profile:
+     `.github/scripts/setup-ruleset.sh --profile <p> --enforcement active`;
+     legacy default: `.github/scripts/setup-ruleset.sh --enforcement active`.
+   - **Create disabled, review later** (recommended for
+     `single-maintainer`) - profile:
+     `.github/scripts/setup-ruleset.sh --profile <p>`; legacy default:
+     `.github/scripts/setup-ruleset.sh`.
+   - **Skip** - run nothing; note the command for later.
+
+   Later activation: for a profile-created ruleset, re-running
+   `.github/scripts/setup-ruleset.sh --profile <p> --enforcement active`
+   exits 1 (`same-name ruleset requires --reconcile`); promote it in
+   Settings -> Rules -> Rulesets or with
+   `.github/scripts/setup-ruleset.sh --profile <p> --reconcile --enforcement active`.
+   The legacy no-`--profile` path still promotes in place with
+   `.github/scripts/setup-ruleset.sh --enforcement active`.
+
+   Read-back (row-based, recorded in the evidence log when a ruleset was
+   created or updated): run
+   `gh api repos/<owner>/<repo>/rulesets --jq '.[] | {id, name, enforcement}'`,
+   then `gh api repos/<owner>/<repo>/rulesets/<id>` to confirm
+   `enforcement`, `bypass_actors`, `required_approving_review_count`
+   (plus the `team` review flags when `team` was chosen), and
+   `required_status_checks` match the chosen column; then run
+   `.github/scripts/governance-status.sh -R <owner>/<repo>` (adding
+   `--profile solo` on the legacy no-variable path). Judge the rows, not
+   only the exit code: a disabled ruleset reports `OFF` branch-rule rows
+   and exits 1 by design, and an eligible organization-owned repository
+   without a configured merge queue exits 3. Never enable enforcement
+   without consent to reach exit 0. On **Skip** or an API refusal that
+   leaves no ruleset `<id>`, skip `/rulesets/<id>`, record the choice or
+   refusal (and whether `SCAFFOLD_GOVERNANCE_PROFILE` was written) in the
+   evidence log, and carry the undone protection into P6's Deferred from
+   onboarding ledger. An API refusal never blocks onboarding.
 3. Draft the **phase Epics** on GitHub from the stated goal and the
    handed-over material, using the Epic form fields (outcome, success
    criteria, scope, coarse phase outline) — one Epic per phase of the
