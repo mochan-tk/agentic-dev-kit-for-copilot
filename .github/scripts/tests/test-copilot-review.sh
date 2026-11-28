@@ -1038,4 +1038,76 @@ reset_case
 assert_case "execute: unreadable PR read exits 3 with zero POST calls" 3 "" \
 "$ONE_GET" "-" "bash" request --pr 9 -R "$FIX_REPO" --execute
 
+# ==========================================================================
+# 9. Strict string-anchor, calendar-date, sub-nanosecond, & request PR schema
+# ==========================================================================
+
+reset_case
+jq -n --arg repo "$FIX_REPO" --arg sha "$HEAD_SHA" \
+  '{number: 9, head: {sha: ($sha + "\n")}, base: {repo: {full_name: $repo}}, requested_reviewers: []}' > "$CASE_DIR/pr1.raw"
+assert_case "uncheckable: head.sha with trailing newline exits 3" 3 "" \
+"$ONE_GET" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+jq -n --arg repo "$FIX_REPO" --arg sha "$HEAD_SHA" \
+  '{number: 9, head: {sha: $sha}, base: {repo: {full_name: ($repo + "\n")}}, requested_reviewers: []}' > "$CASE_DIR/pr1.raw"
+assert_case "uncheckable: base.repo.full_name with trailing newline exits 3" 3 "" \
+"$ONE_GET" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+jq -n --arg login "$COPILOT_LOGIN" --argjson uid "$COPILOT_ID" --arg sha "$HEAD_SHA" \
+  '[[{id: 950, user: {login: $login, id: $uid}, is_copilot_code_review: true, state: "COMMENTED\n", commit_id: $sha, submitted_at: "2026-11-28T10:00:00Z", copilot_code_review_effort: "balanced"}]]' > "$CASE_DIR/reviews.raw"
+assert_case "uncheckable: counted review state with trailing newline exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+jq -n --arg login "$COPILOT_LOGIN" --argjson uid "$COPILOT_ID" --arg sha "$HEAD_SHA" \
+  '[[{id: 951, user: {login: $login, id: $uid}, is_copilot_code_review: true, state: "COMMENTED", commit_id: ($sha + "\n"), submitted_at: "2026-11-28T10:00:00Z", copilot_code_review_effort: "balanced"}]]' > "$CASE_DIR/reviews.raw"
+assert_case "uncheckable: counted review commit_id with trailing newline exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+jq -n --arg login "$COPILOT_LOGIN" --argjson uid "$COPILOT_ID" --arg sha "$HEAD_SHA" \
+  '[[{id: 952, user: {login: $login, id: $uid}, is_copilot_code_review: true, state: "COMMENTED", commit_id: $sha, submitted_at: "2026-11-28T10:00:00Z", copilot_code_review_effort: "balanced\n"}]]' > "$CASE_DIR/reviews.raw"
+assert_case "uncheckable: counted review effort with trailing newline exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+r_feb31="$(review_json 960 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_SHA" "2026-02-31T10:00:00Z" "balanced")"
+printf '[[%s]]\n' "$r_feb31" > "$CASE_DIR/reviews.raw"
+assert_case "uncheckable: impossible calendar date (2026-02-31) in submitted_at exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+r_feb29="$(review_json 961 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_SHA" "2026-02-29T10:00:00Z" "balanced")"
+printf '[[%s]]\n' "$r_feb29" > "$CASE_DIR/reviews.raw"
+assert_case "uncheckable: non-leap 2026-02-29 in submitted_at exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+r_sub1="$(review_json 900 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_SHA" "2026-11-28T12:00:00.1234567891Z" "lite")"
+r_sub2="$(review_json 100 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_SHA" "2026-11-28T12:00:00.1234567892Z" "max")"
+printf '[[%s,%s]]\n' "$r_sub1" "$r_sub2" > "$CASE_DIR/reviews.raw"
+assert_case "status: completed preserves >9-digit fractional-second ordering on submitted_at" 0 \
+"pr=9
+head_sha=$HEAD_SHA
+state=completed
+review_state=COMMENTED
+reviewed_sha=$HEAD_SHA
+effort_observed=max" \
+"$THREE_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+jq -n --arg repo "$FIX_REPO" --arg sha "$HEAD_SHA" \
+  '{number: 9, head: {sha: $sha}, base: {repo: {full_name: $repo}}}' > "$CASE_DIR/pr1.raw"
+set_post 0 "HTTP/2.0 201 Created" '{"state":"PENDING"}'
+assert_case "execute: missing requested_reviewers in PR payload exits 3 with zero POST calls" 3 "" \
+"$ONE_GET" "-" "bash" request --pr 9 -R "$FIX_REPO" --execute
+
 t_summary
