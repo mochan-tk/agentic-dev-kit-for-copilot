@@ -4,6 +4,7 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
+# Shared test helpers in lib.sh are resolved dynamically from $HERE at runtime.
 # shellcheck source=/dev/null
 . "$HERE/lib.sh"
 
@@ -204,7 +205,7 @@ plan-health: FLAGGED - 1 of 1 open Epic(s) wrap-up eligible without a fresh clos
 Route each closure decision to the responsible Epic orchestrator session or the human owner; plan-health is read-only and never closes or edits issues."
 assert_case "AC1-01 trial-shaped Epic: exits 1" test "$RC" -eq 1
 assert_case "AC1-01 trial-shaped Epic: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-01 trial-shaped Epic: exact flagged output" test "$OUT" = "$WANT_AC01"
+assert_stdout_exact "AC1-01 trial-shaped Epic: exact flagged output" "$WANT_AC01"
 
 # ---------------------------------------------------------------------------
 # AC1-02: fresh closeout (created_at > max(closed_at), and == boundary)
@@ -233,7 +234,7 @@ WANT_OK_1="plan-health: OK - 1 open Epic(s) checked; none is wrap-up eligible wi
 run_sensor -R fixture/repo
 assert_case "AC1-02a fresh closeout (> max closed_at): exits 0" test "$RC" -eq 0
 assert_case "AC1-02a fresh closeout (> max closed_at): stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-02a fresh closeout (> max closed_at): exact OK line" test "$OUT" = "$WANT_OK_1"
+assert_stdout_exact "AC1-02a fresh closeout (> max closed_at): exact OK line" "$WANT_OK_1"
 
 jq -n '[[{
   id: 301,
@@ -243,7 +244,7 @@ jq -n '[[{
 run_sensor -R fixture/repo
 assert_case "AC1-02b fresh closeout (== max closed_at boundary): exits 0" test "$RC" -eq 0
 assert_case "AC1-02b fresh closeout (== max closed_at boundary): stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-02b fresh closeout (== max closed_at boundary): exact OK line" test "$OUT" = "$WANT_OK_1"
+assert_stdout_exact "AC1-02b fresh closeout (== max closed_at boundary): exact OK line" "$WANT_OK_1"
 
 # ---------------------------------------------------------------------------
 # AC1-03: stale closeout (created_at between two child closures)
@@ -266,7 +267,7 @@ Route each closure decision to the responsible Epic orchestrator session or the 
 run_sensor -R fixture/repo
 assert_case "AC1-03 stale closeout: exits 1" test "$RC" -eq 1
 assert_case "AC1-03 stale closeout: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-03 stale closeout: exact stale output" test "$OUT" = "$WANT_AC03"
+assert_stdout_exact "AC1-03 stale closeout: exact stale output" "$WANT_AC03"
 
 # ---------------------------------------------------------------------------
 # AC1-04: marker not on line 1 or missing trailing space -> closeout: missing
@@ -309,7 +310,7 @@ for vname in leading-blank greeting-line later-in-body no-trailing-space; do
   run_sensor -R fixture/repo
   assert_case "AC1-04 ($vname): exits 1" test "$RC" -eq 1
   assert_case "AC1-04 ($vname): stderr is empty" test ! -s "$WORK/err"
-  assert_case "AC1-04 ($vname): flagged as closeout missing" test "$OUT" = "$WANT_AC04"
+  assert_stdout_exact "AC1-04 ($vname): flagged as closeout missing" "$WANT_AC04"
 done
 
 # ---------------------------------------------------------------------------
@@ -319,7 +320,7 @@ setup_case
 run_sensor -R fixture/repo
 assert_case "AC1-05a zero open Epics: exits 0" test "$RC" -eq 0
 assert_case "AC1-05a zero open Epics: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-05a zero open Epics: exact OK line" test "$OUT" = "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
+assert_stdout_exact "AC1-05a zero open Epics: exact OK line" "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
 
 setup_case
 jq -n '[[
@@ -351,7 +352,7 @@ jq -n '[[
 run_sensor -R fixture/repo
 assert_case "AC1-05b zero-child and mixed-child Epics: exits 0" test "$RC" -eq 0
 assert_case "AC1-05b zero-child and mixed-child Epics: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-05b zero-child and mixed-child Epics: exact OK line" test "$OUT" = "plan-health: OK - 2 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
+assert_stdout_exact "AC1-05b zero-child and mixed-child Epics: exact OK line" "plan-health: OK - 2 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
 assert_case "AC1-05b zero-child and mixed-child Epics: zero comments reads" not_grep_q "/comments" "$WORK/fixtures/case-calls.log"
 
 # ---------------------------------------------------------------------------
@@ -385,7 +386,7 @@ Route each closure decision to the responsible Epic orchestrator session or the 
 run_sensor -R fixture/repo
 assert_case "AC1-06 not_planned and cross-repo children: exits 1" test "$RC" -eq 1
 assert_case "AC1-06 not_planned and cross-repo children: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-06 not_planned and cross-repo children: exact review lines" test "$OUT" = "$WANT_AC06"
+assert_stdout_exact "AC1-06 not_planned and cross-repo children: exact review lines" "$WANT_AC06"
 assert_case "AC1-06 stdout never contains 'closed #'" not_grep_qi "closed #" "$WORK/out"
 
 # ---------------------------------------------------------------------------
@@ -438,7 +439,7 @@ Route each closure decision to the responsible Epic orchestrator session or the 
 run_sensor -R fixture/repo
 assert_case "AC1-07a heading levels and boundaries (LF): exits 1" test "$RC" -eq 1
 assert_case "AC1-07a heading levels and boundaries (LF): stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-07a heading levels and boundaries (LF): exact output" test "$OUT" = "$WANT_AC07"
+assert_stdout_exact "AC1-07a heading levels and boundaries (LF): exact output" "$WANT_AC07"
 
 jq -n --arg body "$BODY_LF" '[[{
   id: 107,
@@ -452,7 +453,7 @@ jq -n --arg body "$BODY_LF" '[[{
 run_sensor -R fixture/repo
 assert_case "AC1-07b CRLF body: exits 1" test "$RC" -eq 1
 assert_case "AC1-07b CRLF body: stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-07b CRLF body: matches LF output" test "$OUT" = "$WANT_AC07"
+assert_stdout_exact "AC1-07b CRLF body: matches LF output" "$WANT_AC07"
 assert_case "AC1-07b CRLF body: no CR reaches stdout" test "$(tr -cd '\r' < "$WORK/out" | wc -c | tr -d ' ')" -eq 0
 
 # ---------------------------------------------------------------------------
@@ -484,7 +485,7 @@ jq -n '[
 run_sensor -R fixture/repo
 assert_case "AC1-08 page-2 closeout (101 comments): exits 0" test "$RC" -eq 0
 assert_case "AC1-08 page-2 closeout (101 comments): stderr is empty" test ! -s "$WORK/err"
-assert_case "AC1-08 page-2 closeout (101 comments): exact OK line" test "$OUT" = "$WANT_OK_1"
+assert_stdout_exact "AC1-08 page-2 closeout (101 comments): exact OK line" "$WANT_OK_1"
 
 # ---------------------------------------------------------------------------
 # AC1-09: fail-closed UNCHECKABLE cases -> exit 3, zero stdout, stderr diagnostic
@@ -779,6 +780,79 @@ jq -n '[[{
 }]]' > "$WORK/fixtures/epics.json"
 assert_uncheckable "AC1-09 Epic item missing body key" "body|Epic|metadata"
 
+# 09o: IEEE-754 precision-loss non-integers (1.00000000000000001) and canonical duplicate IDs (2 vs 2.0, >2^53)
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1.00000000000000001,"state":"open","comments":1,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 precision-loss non-integer Epic number (1.00000000000000001)" "Epic|metadata|number"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":1.00000000000000001,"number":1,"state":"open","comments":1,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 precision-loss non-integer Epic id (1.00000000000000001)" "id|Epic|metadata"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":1.00000000000000001,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 precision-loss non-integer Epic comments (1.00000000000000001)" "Epic|metadata|comment"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":1,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1.00000000000000001},"body":""}]]
+JSON
+assert_uncheckable "AC1-09 precision-loss non-integer sub_issues_summary.total (1.00000000000000001)" "sub_issues_summary|total|Epic"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/sub-1.json" <<'JSON'
+[[{"id":209,"number":1.00000000000000001,"state":"closed","state_reason":"completed","closed_at":"2026-10-31T10:00:00Z","repository_url":"https://api.github.com/repos/fixture/repo"}]]
+JSON
+assert_uncheckable "AC1-09 precision-loss non-integer sub-issue number (1.00000000000000001)" "sub-issue|number"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":2,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+cat > "$WORK/fixtures/comments-1.json" <<'JSON'
+[[{"id":2,"body":"first","created_at":"2026-10-31T11:00:00Z"},{"id":2.0,"body":"## Epic closeout: dup","created_at":"2026-10-31T12:00:00Z"}]]
+JSON
+assert_uncheckable "AC1-09 duplicate comment id spelled 2 and 2.0" "id|duplicate|comment"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id":109,"number":1,"state":"open","comments":2,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":""}]]
+JSON
+cat > "$WORK/fixtures/comments-1.json" <<'JSON'
+[[{"id":9007199254740993,"body":"first","created_at":"2026-10-31T11:00:00Z"},{"id":9007199254740993.0,"body":"## Epic closeout: dup","created_at":"2026-10-31T12:00:00Z"}]]
+JSON
+assert_uncheckable "AC1-09 duplicate comment id above 2^53 (9007199254740993 vs .0)" "id|duplicate|comment"
+
+# 09p: invalid raw UTF-8 byte sequences rejected before jq substitutes U+FFFD
+setup_case
+printf '[[{"id":109,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":"zero-child bad byte \377 here"}]]\n' > "$WORK/fixtures/epics.json"
+printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+assert_uncheckable "AC1-09 invalid UTF-8 byte (0xFF) in zero-child Epic body" "UTF-8|encoding|malformed"
+
+setup_valid_single_epic
+printf '[[{"id":109,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":"### Success criteria\\n- [ ] Truncated 2-byte \303 item\\n"}]]\n' > "$WORK/fixtures/epics.json"
+printf '[[]]\n' > "$WORK/fixtures/comments-1.json"
+assert_uncheckable "AC1-09 invalid UTF-8 truncated sequence (0xC3) in flagged Epic body" "UTF-8|encoding|malformed"
+
+setup_valid_single_epic
+printf '[[{"id":109,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":"### Success criteria\\n- [ ] Surrogate \355\240\200 item\\n"}]]\n' > "$WORK/fixtures/epics.json"
+printf '[[]]\n' > "$WORK/fixtures/comments-1.json"
+assert_uncheckable "AC1-09 invalid UTF-8 surrogate byte sequence (0xED 0xA0 0x80) in Epic body" "UTF-8|encoding|malformed"
+
+setup_valid_single_epic
+printf '[[{"id":309,"body":"## Epic closeout: invalid byte \200 in fresh closeout","created_at":"2026-11-01T00:00:00Z"}]]\n' > "$WORK/fixtures/comments-1.json"
+assert_uncheckable "AC1-09 invalid UTF-8 lone continuation (0x80) in fresh closeout comment" "UTF-8|encoding|malformed"
+
+setup_valid_single_epic
+printf '[[{"id":309,"body":"## Epic closeout: above U+10FFFF \364\220\200\200 here","created_at":"2026-11-01T00:00:00Z"}]]\n' > "$WORK/fixtures/comments-1.json"
+assert_uncheckable "AC1-09 invalid UTF-8 above U+10FFFF (0xF4 0x90 0x80 0x80) in comment" "UTF-8|encoding|malformed"
+
 # ---------------------------------------------------------------------------
 # AC1-10: bad CLI arguments -> exit 2, empty stdout, 0 gh calls; -h/--help -> 0
 # ---------------------------------------------------------------------------
@@ -892,7 +966,73 @@ WANT_SUPPORT="$(printf '%s\n' \
 run_sensor -R fixture/repo
 assert_case "Supporting PR exclusion, ascending order, absent summary, neutralization: exits 1" test "$RC" -eq 1
 assert_case "Supporting PR exclusion, ascending order, absent summary, neutralization: stderr is empty" test ! -s "$WORK/err"
-assert_case "Supporting PR exclusion, ascending order, absent summary, neutralization: exact output" test "$OUT" = "$WANT_SUPPORT"
+assert_stdout_exact "Supporting PR exclusion, ascending order, absent summary, neutralization: exact output" "$WANT_SUPPORT"
+
+# Supporting: large integers above 2^53 - 1 (9007199254740992 & 9007199254740993),
+# integral decimal spellings (2.0), and valid multi-byte UTF-8 control case
+setup_case
+UTF8_CAFE="$(printf 'caf\303\251')"
+UTF8_EMDASH="$(printf '\342\200\224')"
+UTF8_EURO="$(printf '\342\202\254')"
+cat > "$WORK/fixtures/epics.json" <<JSON
+[[
+  {
+    "id": 9007199254740993,
+    "number": 9007199254740993,
+    "state": "open",
+    "comments": 1,
+    "repository_url": "https://api.github.com/repos/fixture/repo",
+    "sub_issues_summary": {"total": 1},
+    "body": "### Success criteria\n- [ ] Covered by fresh UTF-8 closeout\n"
+  },
+  {
+    "id": 9007199254740992,
+    "number": 9007199254740992,
+    "state": "open",
+    "comments": 0,
+    "repository_url": "https://api.github.com/repos/fixture/repo",
+    "sub_issues_summary": {"total": 1},
+    "body": "### Success criteria\n- [ ] Verify ${UTF8_CAFE} ${UTF8_EMDASH} 100 ${UTF8_EURO}\n"
+  },
+  {
+    "id": 120.0,
+    "number": 2.0,
+    "state": "open",
+    "comments": 0.0,
+    "repository_url": "https://api.github.com/repos/fixture/repo",
+    "sub_issues_summary": {"total": 1.0},
+    "body": "## Deferred from onboarding\n- [ ] Canonicalize 2.0 to Epic #2\n"
+  }
+]]
+JSON
+cat > "$WORK/fixtures/sub-2.json" <<'JSON'
+[[{"id": 220.0, "number": 3.0, "state": "closed", "state_reason": "not_planned", "closed_at": "2026-10-31T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/comments-2.json"
+cat > "$WORK/fixtures/sub-9007199254740992.json" <<'JSON'
+[[{"id": 9007199254740994, "number": 9007199254740995, "state": "closed", "state_reason": "not_planned", "closed_at": "2026-10-31T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/comments-9007199254740992.json"
+cat > "$WORK/fixtures/sub-9007199254740993.json" <<'JSON'
+[[{"id": 9007199254740996, "number": 9007199254740997, "state": "closed", "state_reason": "completed", "closed_at": "2026-10-31T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}]]
+JSON
+cat > "$WORK/fixtures/comments-9007199254740993.json" <<JSON
+[[{"id": 9007199254740998, "body": "## Epic closeout: ${UTF8_CAFE} ${UTF8_EMDASH} verified", "created_at": "2026-10-31T12:00:00Z"}]]
+JSON
+
+WANT_BIG_UTF8="$(printf '%s\n' \
+  'Epic #2 (open; 1/1 sub-issues closed; closeout: missing)' \
+  '  disposition required - Deferred from onboarding: Canonicalize 2.0 to Epic #2' \
+  '  review - sub-issue #3 state_reason: not_planned' \
+  'Epic #9007199254740992 (open; 1/1 sub-issues closed; closeout: missing)' \
+  "  disposition required - Success criteria: Verify ${UTF8_CAFE} ${UTF8_EMDASH} 100 ${UTF8_EURO}" \
+  '  review - sub-issue #9007199254740995 state_reason: not_planned' \
+  'plan-health: FLAGGED - 2 of 3 open Epic(s) wrap-up eligible without a fresh closeout record.' \
+  'Route each closure decision to the responsible Epic orchestrator session or the human owner; plan-health is read-only and never closes or edits issues.')"
+run_sensor -R fixture/repo
+assert_case "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: exits 1" test "$RC" -eq 1
+assert_case "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "Supporting >2^53 integers, 2.0 canonicalization, and valid UTF-8: exact output" "$WANT_BIG_UTF8"
 
 # ---------------------------------------------------------------------------
 # AC1-11: cumulative call-log GET-only proof & global link-hygiene check
