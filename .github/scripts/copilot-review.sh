@@ -25,30 +25,29 @@
 set -euo pipefail
 
 usage() {
-  cat <<'EOF'
-Usage:
-  copilot-review.sh status  --pr <n> [-R <owner/repo>]
-  copilot-review.sh request --pr <n> [-R <owner/repo>] [--effort <lite|balanced|max|adaptive>] [--execute]
-  copilot-review.sh --help
-
-Subcommands:
-  status   Observe head-bound Copilot code review state (GET-only).
-  request  Preview the Copilot code review request endpoint (GET-only by
-           default), or send one POST when --execute is explicitly supplied.
-
-Options:
-  --pr <n>             Pull request number (positive integer, required).
-  -R <owner/repo>      Target repository; defaults to checkout repository.
-  --effort <level>     Optional effort for request: lite, balanced, max, adaptive.
-  --execute            Send one POST request (request subcommand only).
-  --help               Print this help text and exit 0.
-
-Exit codes:
-  0  Success state (status completed, request preview, execute 201/409).
-  1  Determined non-success state (requested, stale, not-requested, unavailable).
-  2  Usage error, invalid argument, or missing gh/jq.
-  3  Uncheckable state (read error, malformed payload, head race, disagreement).
-EOF
+  printf '%s\n' \
+    'Usage:' \
+    '  copilot-review.sh status  --pr <n> [-R <owner/repo>]' \
+    '  copilot-review.sh request --pr <n> [-R <owner/repo>] [--effort <lite|balanced|max|adaptive>] [--execute]' \
+    '  copilot-review.sh --help' \
+    '' \
+    'Subcommands:' \
+    '  status   Observe head-bound Copilot code review state (GET-only).' \
+    '  request  Preview the Copilot code review request endpoint (GET-only by' \
+    '           default), or send one POST when --execute is explicitly supplied.' \
+    '' \
+    'Options:' \
+    '  --pr <n>             Pull request number (positive integer, required).' \
+    '  -R <owner/repo>      Target repository; defaults to checkout repository.' \
+    '  --effort <level>     Optional effort for request: lite, balanced, max, adaptive.' \
+    '  --execute            Send one POST request (request subcommand only).' \
+    '  --help               Print this help text and exit 0.' \
+    '' \
+    'Exit codes:' \
+    '  0  Success state (status completed, request preview, execute 201/409).' \
+    '  1  Determined non-success state (requested, stale, not-requested, unavailable).' \
+    '  2  Usage error, invalid argument, or missing gh/jq.' \
+    '  3  Uncheckable state (read error, malformed payload, head race, disagreement).'
 }
 
 die_usage() {
@@ -348,16 +347,12 @@ if [ "$subcmd" = "status" ]; then
   pr1_parsed="$(validate_pr_payload "$pr1_raw" "$pr" "$repo_arg")" || pr1_val_rc=$?
   [ "$pr1_val_rc" -eq 0 ] && [ -n "$pr1_parsed" ] || die_uncheckable "malformed or mismatched pull request payload"
 
-  resolved_repo=""
-  head_sha=""
-  pending_cp=""
-  {
-    IFS= read -r resolved_repo
-    IFS= read -r head_sha
-    IFS= read -r pending_cp
-  } <<EOF
-$pr1_parsed
-EOF
+  NL='
+'
+  resolved_repo="${pr1_parsed%%"$NL"*}"
+  pr1_rest="${pr1_parsed#*"$NL"}"
+  head_sha="${pr1_rest%%"$NL"*}"
+  pending_cp="${pr1_rest#*"$NL"}"
 
   rev_raw=""
   rev_rc=0
@@ -369,20 +364,14 @@ EOF
   rev_parsed="$(evaluate_reviews "$rev_raw" "$head_sha" "$pending_cp")" || rev_val_rc=$?
   [ "$rev_val_rc" -eq 0 ] && [ -n "$rev_parsed" ] || die_uncheckable "malformed reviews payload or reviewer identity disagreement"
 
-  status_rc=""
-  obs_state=""
-  obs_review_state=""
-  obs_reviewed_sha=""
-  obs_effort=""
-  {
-    IFS= read -r status_rc
-    IFS= read -r obs_state
-    IFS= read -r obs_review_state
-    IFS= read -r obs_reviewed_sha
-    IFS= read -r obs_effort
-  } <<EOF
-$rev_parsed
-EOF
+  status_rc="${rev_parsed%%"$NL"*}"
+  rev_rest="${rev_parsed#*"$NL"}"
+  obs_state="${rev_rest%%"$NL"*}"
+  rev_rest="${rev_rest#*"$NL"}"
+  obs_review_state="${rev_rest%%"$NL"*}"
+  rev_rest="${rev_rest#*"$NL"}"
+  obs_reviewed_sha="${rev_rest%%"$NL"*}"
+  obs_effort="${rev_rest#*"$NL"}"
 
   pr2_raw=""
   pr2_rc=0
@@ -394,16 +383,10 @@ EOF
   pr2_parsed="$(validate_pr_payload "$pr2_raw" "$pr" "$resolved_repo")" || pr2_val_rc=$?
   [ "$pr2_val_rc" -eq 0 ] && [ -n "$pr2_parsed" ] || die_uncheckable "malformed or mismatched final pull request payload"
 
-  final_repo=""
-  final_head_sha=""
-  final_pending=""
-  {
-    IFS= read -r final_repo
-    IFS= read -r final_head_sha
-    IFS= read -r final_pending
-  } <<EOF
-$pr2_parsed
-EOF
+  final_repo="${pr2_parsed%%"$NL"*}"
+  pr2_rest="${pr2_parsed#*"$NL"}"
+  final_head_sha="${pr2_rest%%"$NL"*}"
+  final_pending="${pr2_rest#*"$NL"}"
   : "$final_repo" "$final_pending"
 
   [ "$final_head_sha" = "$head_sha" ] || die_uncheckable "pull request head.sha changed during status read ($head_sha -> $final_head_sha)"
@@ -428,16 +411,12 @@ req_pr_val_rc=0
 req_pr_parsed="$(validate_pr_payload "$req_pr_raw" "$pr" "$repo_arg")" || req_pr_val_rc=$?
 [ "$req_pr_val_rc" -eq 0 ] && [ -n "$req_pr_parsed" ] || die_uncheckable "malformed or mismatched pull request payload"
 
-resolved_repo=""
-head_sha=""
-unused_pending=""
-{
-  IFS= read -r resolved_repo
-  IFS= read -r head_sha
-  IFS= read -r unused_pending
-} <<EOF
-$req_pr_parsed
-EOF
+NL='
+'
+resolved_repo="${req_pr_parsed%%"$NL"*}"
+req_rest="${req_pr_parsed#*"$NL"}"
+head_sha="${req_rest%%"$NL"*}"
+unused_pending="${req_rest#*"$NL"}"
 : "$unused_pending"
 
 effort_out="default"
