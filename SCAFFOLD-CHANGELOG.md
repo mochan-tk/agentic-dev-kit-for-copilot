@@ -262,6 +262,34 @@ inherit what this one learned.
 
 ### Unreleased
 
+- Review Task-link rule now accepts `Refs #<n>`. The custom `reviewer`
+  (step 1) and code-review check 1 (Evidence) follow `AGENTS.md` section 4
+  and Post-merge acceptance in `.github/skills/session-orchestration/SKILL.md`:
+  `Refs #<n>` is valid when the Task declares post-merge acceptance criteria
+  or in another section 4 `Refs` case such as a stacked non-final layer; an
+  auto-closing link while declared post-merge criteria remain must be
+  corrected before merge; a missing Task link is still a gap; and a valid
+  link never proves acceptance is complete
+  (mochan-tk/agentic-dev-kit-for-copilot#215, PR
+  mochan-tk/agentic-dev-kit-for-copilot#218, derived from #187).
+
+#### Migration: preserved code-review instructions
+
+Upgrades refresh `.github/agents/reviewer.agent.md` but **preserve** an
+existing `.github/instructions/code-review.instructions.md`, so its check 1
+(Evidence) keeps the older `Closes`-only wording until aligned by hand:
+
+1. Open the preserved `.github/instructions/code-review.instructions.md`
+   and locate check 1 (**Evidence**).
+2. Compare it with [check 1 at the merge commit][migration-code-review-check-1]
+   and replace only that item; keep checks 2-7 and any adopter-specific
+   wording unchanged.
+3. Land the change through your normal reviewed PR, then run
+   `bash .github/scripts/check-copilot-surface.sh` and
+   `bash .github/scripts/check-md-links.sh`; both should exit 0.
+
+[migration-code-review-check-1]: https://github.com/mochan-tk/agentic-dev-kit-for-copilot/blob/c1256c301d6fe9160749e9c423a5998e2b928d94/.github/instructions/code-review.instructions.md?plain=1#L44-L56
+
 - Roadmap scheduling now uses owner-approved date proposals instead of waiting
   for pre-existing "real" dates. Decomposition (`plan-management` and
   `breakdown-epic`) proposes `Start date` and `Target date` estimates with a
