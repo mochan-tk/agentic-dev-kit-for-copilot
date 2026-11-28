@@ -72,10 +72,10 @@
 #      the deliverable. It must carry the skill-mandated title
 #      `scaffold: onboard <project>`, target an adopted scaffold (the base
 #      branch's scaffold-version marker names a real commit, not the
-#      template's own `sha=unknown`), and target a base that still carries
-#      CUSTOMIZE markers. Those last two make the exemption self-limiting: it
-#      holds at most once per adopting repository and lapses the moment
-#      onboarding merges.
+#      template's own `sha=unknown`), and target a base whose
+#      .github/copilot-instructions.md still carries CUSTOMIZE: markers. Those
+#      last two make the exemption self-limiting: it holds at most once per
+#      adopting repository and lapses the moment onboarding merges.
 #   3. The adoption PR — the one that installs the scaffold. Its base has no
 #      AGENTS.md and it adds both AGENTS.md and copilot-instructions.md.
 #      No title is involved: adoption PRs have no naming convention. Also
@@ -145,8 +145,9 @@ body=$(api "repos/{owner}/{repo}/pulls/${PR}" --jq '.body // ""')
 #   2. an adopting repository, not this template itself — the base branch's
 #      scaffold-version marker names a real commit, where the template's own
 #      copy reads `sha=unknown`;
-#   3. a base branch that has not been onboarded yet — CUSTOMIZE markers still
-#      present there.
+#   3. a base branch that has not been onboarded yet -- CUSTOMIZE: markers
+#      still present in .github/copilot-instructions.md there (descriptive
+#      prose mentioning CUSTOMIZE without a colon does not qualify).
 #
 # Signals 2 and 3 make the exemption self-limiting: it holds at most once per
 # adopting repository and lapses the moment the onboarding PR merges, because
@@ -166,20 +167,20 @@ if printf '%s\n' "$title" | grep -qE '^scaffold: onboard '; then
   base_file 'SCAFFOLD-CHANGELOG.md' \
     | grep -qE '^<!-- scaffold-version: repo=[^ ]+ sha=[0-9a-f]{7,40} ' && adopted=1
   base_untuned=0
-  base_file '.github/copilot-instructions.md' | grep -q 'CUSTOMIZE' && base_untuned=1
+  base_file '.github/copilot-instructions.md' | grep -qF 'CUSTOMIZE:' && base_untuned=1
 
   if [[ "$adopted" -eq 1 && "$base_untuned" -eq 1 ]]; then
     echo "PASS: PR #${PR} is the onboarding evidence PR (title '${title}'). Its base"
-    echo "      '${base_ref}' is an adopted scaffold that still carries CUSTOMIZE"
-    echo "      markers, so no Task issue exists yet — this PR is the deliverable."
-    echo "      The exemption lapses once onboarding merges."
+    echo "      '${base_ref}' is an adopted scaffold whose .github/copilot-instructions.md"
+    echo "      still carries CUSTOMIZE: markers, so no Task issue exists yet -- this PR"
+    echo "      is the deliverable. The exemption lapses once onboarding merges."
     exit 0
   fi
   echo "note: PR #${PR} is titled like an onboarding PR, but base '${base_ref}' is"
   if [[ "$adopted" -eq 0 ]]; then
     echo "      not an adopted scaffold (no pinned scaffold-version marker);"
   else
-    echo "      already onboarded;"
+    echo "      already onboarded (no CUSTOMIZE: markers in .github/copilot-instructions.md);"
   fi
   echo "      the full start ritual applies."
 fi
