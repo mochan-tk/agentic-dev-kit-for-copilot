@@ -18,10 +18,15 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 HELPER="$ROOT/.github/scripts/copilot-review.sh"
 TEST_BASH="$(command -v "${BASH:-bash}")"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/copilot-review-test.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/copilot-review-test.XXXXXX")" || exit 1
+if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
+  echo "FATAL: failed to create temporary working directory" >&2
+  exit 1
+fi
+trap 'chmod 700 "$WORK/ro-tmp" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
-mkdir -p "$WORK/bin" "$WORK/empty-gh-config" "$WORK/case"
+mkdir -p "$WORK/bin" "$WORK/empty-gh-config" "$WORK/case" "$WORK/ro-tmp"
+chmod 500 "$WORK/ro-tmp"
 
 export GH_HOST="copilot-review-offline.invalid"
 export GH_TOKEN="offline-placeholder-not-a-token"
@@ -1109,5 +1114,44 @@ jq -n --arg repo "$FIX_REPO" --arg sha "$HEAD_SHA" \
 set_post 0 "HTTP/2.0 201 Created" '{"state":"PENDING"}'
 assert_case "execute: missing requested_reviewers in PR payload exits 3 with zero POST calls" 3 "" \
 "$ONE_GET" "-" "bash" request --pr 9 -R "$FIX_REPO" --execute
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "closed" '[]'
+r_mem="$(review_json 970 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_SHA" "2026-11-28T10:00:00Z" "balanced")"
+printf '[[%s]]\n' "$r_mem" > "$CASE_DIR/reviews.raw"
+ORIG_TMPDIR="${TMPDIR:-/tmp}"
+export TMPDIR="$WORK/ro-tmp"
+assert_case "memory-only: status writes zero temp files under unwritable TMPDIR" 0 \
+"pr=9
+head_sha=$HEAD_SHA
+state=completed
+review_state=COMMENTED
+reviewed_sha=$HEAD_SHA
+effort_observed=balanced" \
+"$THREE_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+export TMPDIR="$ORIG_TMPDIR"
+
+reset_case
+set_pr 1 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+set_post 0 "HTTP/2.0 201 Created" '{"state":"PENDING"}'
+export TMPDIR="$WORK/ro-tmp"
+assert_case "memory-only: request --execute writes zero temp files under unwritable TMPDIR" 0 \
+"pr=9
+head_sha=$HEAD_SHA
+mode=execute
+endpoint=POST /repos/$FIX_REPO/pulls/9/copilot-code-review
+effort_requested=default
+state=requested
+http_status=201" \
+"api repos/$FIX_REPO/pulls/9 --method GET
+api repos/$FIX_REPO/pulls/9/copilot-code-review --method POST --include" \
+"-" "bash" request --pr 9 -R "$FIX_REPO" --execute
+export TMPDIR="$ORIG_TMPDIR"
+
+reset_case
+export TMPDIR="$WORK/ro-tmp"
+assert_case "memory-only: --help writes zero temp files under unwritable TMPDIR" 0 \
+"__NONEMPTY_HELP__" "" "-" "bash" --help
+export TMPDIR="$ORIG_TMPDIR"
 
 t_summary
