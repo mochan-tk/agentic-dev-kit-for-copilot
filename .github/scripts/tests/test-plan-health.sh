@@ -128,6 +128,12 @@ assert_case() {
   fi
 }
 
+assert_stdout_exact() {
+  local name="$1" want="$2"
+  printf '%s\n' "$want" > "$WORK/want"
+  assert_case "$name" cmp -s "$WORK/want" "$WORK/out"
+}
+
 assert_uncheckable() {
   local label="$1" pattern="$2"
   run_sensor -R fixture/repo
@@ -756,6 +762,12 @@ setup_valid_single_epic
 printf '[[{"id":01}]]\n' > "$WORK/fixtures/epics.json"
 assert_uncheckable "AC1-09 invalid leading-zero JSON number 01" "JSON|syntax|malformed"
 
+for bad_tok in 'NaN1' 'sNaN' 'Infinity'; do
+  setup_valid_single_epic
+  printf '[[{"id":109,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":%s}]]\n' "$bad_tok" > "$WORK/fixtures/epics.json"
+  assert_uncheckable "AC1-09 invalid non-RFC-8259 token ($bad_tok)" "JSON|token|syntax|malformed"
+done
+
 setup_valid_single_epic
 jq -n '[[{
   id: 109,
@@ -817,13 +829,13 @@ setup_case
 run_sensor --expect-default-repo
 assert_case "Supporting default repo placeholders: exits 0" test "$RC" -eq 0
 assert_case "Supporting default repo placeholders: stderr is empty" test ! -s "$WORK/err"
-assert_case "Supporting default repo placeholders: exact OK line" test "$OUT" = "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
+assert_stdout_exact "Supporting default repo placeholders: exact OK line" "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
 
 setup_case
 run_sensor --repo fixture/repo
 assert_case "Supporting --repo flag: exits 0" test "$RC" -eq 0
 assert_case "Supporting --repo flag: stderr is empty" test ! -s "$WORK/err"
-assert_case "Supporting --repo flag: exact OK line" test "$OUT" = "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
+assert_stdout_exact "Supporting --repo flag: exact OK line" "plan-health: OK - 0 open Epic(s) checked; none is wrap-up eligible without a fresh closeout record."
 
 # PR exclusion, absent sub_issues_summary, ascending Epic order, NBSP heading, C1 control, and neutralization
 setup_case

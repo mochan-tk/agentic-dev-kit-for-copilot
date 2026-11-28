@@ -161,11 +161,9 @@ fetch_merged_array() {
   if ! jq -se 'length == 1' "$raw_file" >/dev/null 2>&1; then
     uncheckable "$label response is malformed JSON or not a single document"
   fi
-  if ! jq -Rse '
-    gsub("\"(?:[^\"\\\\]+|\\\\.)*\""; "\"\"")
-    | (test("(?:(?<![0-9A-Za-z_.+-])|(?<![eE])-)0[0-9]|(?<![0-9])\\.[0-9]|[0-9]\\.(?![0-9])|(?<![eE])\\+|\\b(?i:nan|inf|infinity)\\b") | not)
-  ' "$raw_file" >/dev/null 2>&1; then
-    uncheckable "$label response violates strict RFC 8259 JSON number syntax"
+  local rfc8259_re='\A(?>(?:[ \t\r\n]++|[\[\]{}:,]|(?:true|false|null)(?=[ \t\r\n,\]\}]|\z)|"(?>(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*+)"|-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+(?=[ \t\r\n,\]\}]|\z))*+)\z'
+  if ! jq -Rse --arg re "$rfc8259_re" 'test($re)' "$raw_file" >/dev/null 2>&1; then
+    uncheckable "$label response violates strict RFC 8259 JSON token syntax"
   fi
   if ! jq -e '
     type == "array" and length > 0
