@@ -47,14 +47,15 @@ this.
    `gh issue list --label type:epic --state open` with `setup-project.sh add`;
    onboarding created those sibling Epics before this first decomposition, so
    waiting for future creation would leave them invisible again.
-1. Create Epics for the whole outline up front — cheap, low detail, gives the
+1. Create Epics for the whole outline up front -- cheap, low detail, gives the
    "what comes next" visibility agents need for preparation. One Epic per
    phase, all siblings: the graph is two levels, so an Epic is never a
    sub-issue of another Epic. Order them with `blocked-by`. When the roadmap
-   exists, add every Epic as it is created with
-   `.github/scripts/setup-project.sh add --project <number> --issue <n>` —
-   visibility must not wait for dates that rolling-wave planning deliberately
-   has not invented.
+   exists, place every Epic without approved dates on the board with
+   `.github/scripts/setup-project.sh add --project <number> --issue <n>` --
+   board visibility never waits for dates, while future-phase Epics without a
+   meaningful span yet stay undated (`no dates: <reason>`) rather than
+   receiving silent defaults.
 2. Decompose an Epic into Task sub-issues only when its phase is about to
    start (or when the frontier is nearly empty). Detail decays; write it late.
 3. Every Task must clear the planner quality bar
@@ -68,8 +69,10 @@ this.
    Criteria that can only be met after the merge (a tag, a release, a
    deploy check) must say so in the work order — they commit the PR to
    `Refs #<n>` and a manual close (AGENTS.md §4). When the roadmap exists,
-   add each Task as it is created too; its visibility must not depend on
-   whether scheduling dates are known.
+   every created Task goes on the board: via `setup-project.sh dates` when
+   the owner approved its proposed span, or `setup-project.sh add` when its
+   dates were declined or marked `no dates: <reason>` -- visibility never
+   waits for approved dates.
 4. Partition for parallelism: tasks meant to run concurrently must have
    disjoint **File ownership** path sets. If two tasks need the same paths,
    add a `blocked-by` edge between them — serialization by dependency beats
@@ -84,9 +87,15 @@ this.
    is the one issue body an executing session may edit: AGENTS.md §5 binds
    an agent to its own **Task** issue, and the Epic is the plan it works
    from, not the work order it executes.
-6. When the round has real dates, schedule its Epic and Tasks with
-   `.github/scripts/setup-project.sh dates`. Dates are evidence, not board
-   admission tickets: never invent them to make an issue visible.
+6. Propose `Start date` and `Target date` spans for the round's Epic and
+   Tasks with a stated one-line basis (for example dependency order, sizing,
+   and today's date), or an explicit `no dates: <reason>`. After the owner
+   approves, edits, or declines the proposal, write approved spans with
+   `.github/scripts/setup-project.sh dates` and place any remaining unscheduled
+   items with `setup-project.sh add`, then record the approved schedule or
+   the owner's decline on the Epic. Dates are estimates, not commitments;
+   replanning re-proposes moved spans for approval, and silent defaults stay
+   forbidden.
 
 ## The frontier
 
@@ -168,30 +177,54 @@ board:
 .github/scripts/setup-project.sh init      # creates "<repo> roadmap", owner = repo owner
 ```
 
-Put an Epic or Task on the board before it has dates (idempotent: reuses the
-existing item). The call sets `Kind` from the issue's canonical label:
+Put an Epic or Task on the board when it has no approved schedule yet, or
+when the owner declined dates or marked it `no dates: <reason>` (idempotent:
+reuses the existing item without changing schedule dates, sets `Kind` from
+the issue's canonical label, and prints a one-line schedule reminder):
 
 ```bash
 .github/scripts/setup-project.sh add --project <number> --issue <n>
 ```
 
-Projects v2 boards cannot be repo-owned — they always belong to a user or
+Projects v2 boards cannot be repo-owned -- they always belong to a user or
 org, so the board URL is `github.com/orgs/<owner>/projects/<n>` (or
 `/users/...`). That is normal. `init` links the board to the repository,
 which makes it appear in the repo's **Projects** tab
-(`https://github.com/<owner>/<repo>/projects`) — look for it there. Pass
+(`https://github.com/<owner>/<repo>/projects`) -- look for it there. Pass
 `--owner <login>` only to place the board under a different user/org.
 
-When the board exists, set an issue's schedule span only when real dates are
-known, and update it whenever replanning moves the schedule (re-running
-replaces both dates on the existing item). The same call sets `Kind`
-automatically
-from the issue's labels — `type:epic` → Epic, `type:task` → Task:
+When the board exists, propose `Start date` and `Target date` spans with a
+stated basis (for example dependency order, sizing, and today's date), wait
+for the owner to approve, edit, or decline, and write approved spans with
+`dates` (never silent defaults). Dates remain estimates; when replanning
+moves a schedule, re-propose the moved spans for owner approval and re-run
+`dates` to replace both dates on the existing item. One `dates` call adds or
+reuses the item, writes both date fields, and sets `Kind` from the issue's
+labels (`type:epic` -> Epic, `type:task` -> Task):
 
 ```bash
 .github/scripts/setup-project.sh dates --project <number> \
   --issue <n> --start 2026-07-07 --target 2026-07-11
 ```
+
+### Catching up an existing board
+
+When an existing roadmap board already holds undated issues, backfill its
+schedule through the same proposal gate rather than bulk or automatic writes:
+
+1. List issues of the target repository on the board that lack `Start date`
+   or `Target date` (read-only; cross-repository and UI draft items are
+   counted separately and skipped):
+   ```bash
+   .github/scripts/setup-project.sh undated --project <number>
+   ```
+2. Propose `Start date`, `Target date`, and a one-line basis (or
+   `no dates: <reason>`) for each listed issue, and wait for the owner to
+   approve, edit, or decline.
+3. Run `setup-project.sh dates` only for the issues whose spans the owner
+   approved; leave declined or `no dates` items untouched.
+4. Record the approved catch-up schedule (or the owner's decline) in an
+   issue comment on the relevant Epic (or tracking issue).
 
 **One-time manual steps:** in the project UI, add a *Roadmap* view, pick
 `Start date` / `Target date` as its date fields, and set **Group by** to

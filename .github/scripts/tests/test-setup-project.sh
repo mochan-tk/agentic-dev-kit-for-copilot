@@ -39,16 +39,31 @@ case "${1:-}" in
         esac
         ;;
       field-list)
-        printf '%s\n' '{"fields":[{"id":"F_START","name":"Start date"},{"id":"F_TARGET","name":"Target date"},{"id":"F_KIND","name":"Kind","options":[{"id":"O_EPIC","name":"Epic"},{"id":"O_TASK","name":"Task"}]}]}'
+        if [ -n "${FIELD_LIST_JSON:-}" ]; then
+          printf '%s\n' "$FIELD_LIST_JSON"
+        else
+          printf '%s\n' '{"fields":[{"id":"F_START","name":"Start date"},{"id":"F_TARGET","name":"Target date"},{"id":"F_KIND","name":"Kind","options":[{"id":"O_EPIC","name":"Epic"},{"id":"O_TASK","name":"Task"}]}]}'
+        fi
+        ;;
+      field-create)
+        [ -n "${FIELD_CREATE_LOG:-}" ] && printf '%s\n' "$*" >> "$FIELD_CREATE_LOG"
+        ;;
+      item-list)
+        [ -n "${ITEM_LIST_LOG:-}" ] && printf '%s\n' "$*" >> "$ITEM_LIST_LOG"
+        if [ -n "${ITEM_LIST_FIXTURE:-}" ]; then
+          cat "$ITEM_LIST_FIXTURE"
+        else
+          printf '{"items":[],"totalCount":0}\n'
+        fi
         ;;
       item-add)
-        printf '%s\n' "$*" >> "$ITEM_ADD_LOG"
+        [ -n "${ITEM_ADD_LOG:-}" ] && printf '%s\n' "$*" >> "$ITEM_ADD_LOG"
         # The real command carries `--jq .id`, so emit the projected value,
         # not the pre-jq JSON object.
         printf 'PVTI_existing\n'
         ;;
       item-edit)
-        printf '%s\n' "$*" >> "$ITEM_EDIT_LOG"
+        [ -n "${ITEM_EDIT_LOG:-}" ] && printf '%s\n' "$*" >> "$ITEM_EDIT_LOG"
         ;;
       link)  : ;;
       *)     : ;;
@@ -103,6 +118,12 @@ run_dates() {
   ITEM_ADD_LOG="$1" ITEM_EDIT_LOG="$2" ISSUE_LABELS_JSON="$3" \
     bash "$SCRIPT" dates --owner o --project 6 --issue 42 \
       --start 2026-08-01 --target 2026-08-05 -R o/r 2>&1
+}
+
+run_undated() {
+  ITEM_LIST_FIXTURE="$1" ITEM_LIST_LOG="$2" \
+    ITEM_ADD_LOG="$3" ITEM_EDIT_LOG="$4" FIELD_CREATE_LOG="$5" \
+    bash "$SCRIPT" undated --owner o --project 6 -R o/r 2>&1
 }
 
 # --- an empty board gains all three views ---------------------------------
@@ -258,6 +279,403 @@ if [ "$date_edits" -eq 2 ] \
   t_ok "dates writes the real span and shares Kind handling"
 else
   t_fail "dates writes the real span and shares Kind handling"
+fi
+
+# --- add emits neutral reminder and rejects date flags ---------------------
+: > "$WORK/item-add-remind.log"
+: > "$WORK/item-edit-remind.log"
+out=$(run_add "$WORK/item-add-remind.log" "$WORK/item-edit-remind.log" \
+  '[{"name":"type:epic"}]')
+rc=$?
+want_reminder="Note: add does not change schedule dates. If dates are missing, propose a span and, after owner approval, set it with 'setup-project.sh dates'."
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fxq "$want_reminder"; then
+  t_ok "add prints the neutral schedule-date reminder"
+else
+  t_fail "add prints the neutral schedule-date reminder (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
+cat > "$WORK/items-already-dated.json" <<'JSON'
+{
+  "items": [
+    {
+      "id": "PVTI_existing",
+      "kind": "Task",
+      "repository": "https://github.com/o/r",
+      "start date": "2026-08-01",
+      "status": "Todo",
+      "target date": "2026-08-05",
+      "title": "Already scheduled task",
+      "content": {
+        "body": "",
+        "number": 42,
+        "repository": "o/r",
+        "title": "Already scheduled task",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/42"
+      }
+    }
+  ],
+  "totalCount": 1
+}
+JSON
+: > "$WORK/add-dated-list.log"
+: > "$WORK/add-dated-add.log"
+: > "$WORK/add-dated-edit.log"
+out=$(ITEM_LIST_FIXTURE="$WORK/items-already-dated.json" \
+  ITEM_LIST_LOG="$WORK/add-dated-list.log" \
+  run_add "$WORK/add-dated-add.log" "$WORK/add-dated-edit.log" \
+  '[{"name":"type:task"}]')
+rc=$?
+if [ "$rc" -eq 0 ] \
+   && printf '%s\n' "$out" | grep -Fxq "$want_reminder" \
+   && ! printf '%s\n' "$out" | grep -q 'has no Start or Target date' \
+   && ! grep -q -- '--date' "$WORK/add-dated-edit.log" \
+   && [ ! -s "$WORK/add-dated-list.log" ]; then
+  t_ok "re-adding an already-dated item keeps dates, skips item-list and avoids false diagnosis"
+else
+  t_fail "re-adding an already-dated item keeps dates, skips item-list and avoids false diagnosis (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
+expect_rc_grep 2 'unknown argument for add: --start' \
+  "add keeps rejecting --start date flags" \
+  bash "$SCRIPT" add --owner o --project 6 --issue 42 --start 2026-08-01 -R o/r
+
+# --- undated lists target-repo issues missing Start or Target --------------
+cat > "$WORK/items-mixed.json" <<'JSON'
+{
+  "items": [
+    {
+      "id": "PVTI_10",
+      "kind": "Task",
+      "labels": ["type:task"],
+      "repository": "https://github.com/o/r",
+      "status": "Todo",
+      "target date": "2026-08-10",
+      "title": "Wire task ten",
+      "content": {
+        "body": "",
+        "number": 10,
+        "repository": "o/r",
+        "title": "Wire task ten",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/10"
+      }
+    },
+    {
+      "id": "PVTI_2",
+      "labels": [],
+      "repository": "https://github.com/O/R",
+      "status": "Todo",
+      "title": "Bootstrap epic two",
+      "content": {
+        "body": "",
+        "number": 2,
+        "repository": "O/R",
+        "title": "Bootstrap epic two",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/2"
+      }
+    },
+    {
+      "id": "PVTI_5",
+      "kind": "Epic",
+      "labels": ["type:epic"],
+      "repository": "https://github.com/o/r",
+      "start date": "2026-08-01",
+      "status": "In Progress",
+      "title": "Phase five",
+      "content": {
+        "body": "",
+        "number": 5,
+        "repository": "o/r",
+        "title": "Phase five",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/5"
+      }
+    },
+    {
+      "id": "PVTI_7",
+      "kind": "Task",
+      "labels": ["type:task"],
+      "repository": "https://github.com/o/r",
+      "start date": "2026-08-01",
+      "status": "Done",
+      "target date": "2026-08-05",
+      "title": "Already scheduled",
+      "content": {
+        "body": "",
+        "number": 7,
+        "repository": "o/r",
+        "title": "Already scheduled",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/7"
+      }
+    },
+    {
+      "id": "PVTI_pr8",
+      "repository": "https://github.com/o/r",
+      "status": "In Progress",
+      "title": "Draft PR eight",
+      "content": {
+        "body": "",
+        "number": 8,
+        "repository": "o/r",
+        "title": "Draft PR eight",
+        "type": "PullRequest",
+        "url": "https://github.com/o/r/pull/8"
+      }
+    },
+    {
+      "id": "PVTI_other",
+      "kind": "Task",
+      "repository": "https://github.com/other/repo",
+      "status": "Todo",
+      "title": "Foreign issue",
+      "content": {
+        "body": "",
+        "number": 99,
+        "repository": "other/repo",
+        "title": "Foreign issue",
+        "type": "Issue",
+        "url": "https://github.com/other/repo/issues/99"
+      }
+    },
+    {
+      "id": "PVTI_draft",
+      "status": "Todo",
+      "title": "UI scratch draft",
+      "content": {
+        "body": "",
+        "id": "DI_1",
+        "title": "UI scratch draft",
+        "type": "DraftIssue"
+      }
+    }
+  ],
+  "totalCount": 7
+}
+JSON
+: > "$WORK/undated-list.log"
+: > "$WORK/undated-add.log"
+: > "$WORK/undated-edit.log"
+: > "$WORK/undated-field.log"
+out=$(run_undated "$WORK/items-mixed.json" "$WORK/undated-list.log" \
+  "$WORK/undated-add.log" "$WORK/undated-edit.log" "$WORK/undated-field.log")
+rc=$?
+want_undated='#2  kind=-  start=-  target=-  Bootstrap epic two
+#5  kind=Epic  start=2026-08-01  target=-  Phase five
+#10  kind=Task  start=-  target=2026-08-10  Wire task ten
+Note: 1 item(s) from other repositories skipped.
+Note: 1 draft item(s) have no issue number and are not listed.
+3 issue(s) on project #6 lack a Start or Target date.'
+if [ "$rc" -eq 0 ] && [ "$out" = "$want_undated" ]; then
+  t_ok "undated lists target-repo undated issues sorted by number with notes and summary"
+else
+  t_fail "undated lists target-repo undated issues sorted by number with notes and summary (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+if grep -Eq -- '--limit [1-9][0-9]*' "$WORK/undated-list.log"; then
+  t_ok "undated passes an explicit --limit to gh project item-list"
+else
+  t_fail "undated passes an explicit --limit to gh project item-list"
+  sed 's/^/    # /' "$WORK/undated-list.log"
+fi
+if [ "$rc" -eq 0 ] \
+   && [ ! -s "$WORK/undated-add.log" ] \
+   && [ ! -s "$WORK/undated-edit.log" ] \
+   && [ ! -s "$WORK/undated-field.log" ]; then
+  t_ok "undated performs zero item-add, item-edit or field-create writes"
+else
+  t_fail "undated performs zero item-add, item-edit or field-create writes (rc=$rc)"
+fi
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && ! printf '%s\n' "$out" | LC_ALL=C grep -q '[^ -~]'; then
+  t_ok "undated output is pure ASCII"
+else
+  t_fail "undated output is pure ASCII (rc=$rc)"
+fi
+
+# --- undated preserves UTF-8 issue titles while keeping script text ASCII --
+cat > "$WORK/items-utf8-title.json" <<'JSON'
+{
+  "items": [
+    {
+      "id": "PVTI_12",
+      "kind": "Task",
+      "labels": ["type:task"],
+      "repository": "https://github.com/o/r",
+      "status": "Todo",
+      "title": "Caf\u00e9\tmenu\ncheck",
+      "content": {
+        "body": "",
+        "number": 12,
+        "repository": "o/r",
+        "title": "Caf\u00e9\tmenu\ncheck",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/12"
+      }
+    },
+    {
+      "id": "PVTI_other_u",
+      "kind": "Task",
+      "repository": "https://github.com/other/repo",
+      "status": "Todo",
+      "title": "Other repo item",
+      "content": {
+        "body": "",
+        "number": 99,
+        "repository": "other/repo",
+        "title": "Other repo item",
+        "type": "Issue",
+        "url": "https://github.com/other/repo/issues/99"
+      }
+    },
+    {
+      "id": "PVTI_draft_u",
+      "status": "Todo",
+      "title": "Draft scratch",
+      "content": {
+        "body": "",
+        "id": "DI_2",
+        "title": "Draft scratch",
+        "type": "DraftIssue"
+      }
+    }
+  ],
+  "totalCount": 3
+}
+JSON
+: > "$WORK/utf8-list.log"
+: > "$WORK/utf8-add.log"
+: > "$WORK/utf8-edit.log"
+: > "$WORK/utf8-field.log"
+out=$(run_undated "$WORK/items-utf8-title.json" "$WORK/utf8-list.log" \
+  "$WORK/utf8-add.log" "$WORK/utf8-edit.log" "$WORK/utf8-field.log")
+rc=$?
+cafe_title=$(printf 'Caf\303\251 menu check')
+want_utf8=$(printf '#12  kind=Task  start=-  target=-  %s\nNote: 1 item(s) from other repositories skipped.\nNote: 1 draft item(s) have no issue number and are not listed.\n1 issue(s) on project #6 lack a Start or Target date.' "$cafe_title")
+framed_only=$(printf '%s\n' "$out" | LC_ALL=C sed "s/$cafe_title//g")
+if [ "$rc" -eq 0 ] \
+   && [ "$out" = "$want_utf8" ] \
+   && printf '%s\n' "$out" | LC_ALL=C grep -q '[^ -~]' \
+   && [ -n "$framed_only" ] \
+   && ! printf '%s\n' "$framed_only" | LC_ALL=C grep -q '[^ -~]' \
+   && [ ! -s "$WORK/utf8-add.log" ] \
+   && [ ! -s "$WORK/utf8-edit.log" ] \
+   && [ ! -s "$WORK/utf8-field.log" ]; then
+  t_ok "undated preserves verbatim UTF-8 issue titles while keeping script-generated text ASCII"
+else
+  t_fail "undated preserves verbatim UTF-8 issue titles while keeping script-generated text ASCII (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
+# --- undated exits 0 when zero issues are undated and resolves repo default
+: > "$WORK/undated-empty-list.log"
+: > "$WORK/undated-empty-add.log"
+: > "$WORK/undated-empty-edit.log"
+: > "$WORK/undated-empty-field.log"
+out=$(ITEM_LIST_FIXTURE="$WORK/items-already-dated.json" \
+  ITEM_LIST_LOG="$WORK/undated-empty-list.log" \
+  ITEM_ADD_LOG="$WORK/undated-empty-add.log" \
+  ITEM_EDIT_LOG="$WORK/undated-empty-edit.log" \
+  FIELD_CREATE_LOG="$WORK/undated-empty-field.log" \
+  bash "$SCRIPT" undated --project 6 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] \
+   && [ "$out" = "0 issue(s) on project #6 lack a Start or Target date." ] \
+   && [ ! -s "$WORK/undated-empty-add.log" ] \
+   && [ ! -s "$WORK/undated-empty-edit.log" ]; then
+  t_ok "undated exits 0 with zero count and no notes when all issues have dates"
+else
+  t_fail "undated exits 0 with zero count and no notes when all issues have dates (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
+# --- undated fails with init pointer when either date field is missing -----
+FIELD_NO_START='{"fields":[{"id":"F_TARGET","name":"Target date"}]}'
+FIELD_NO_TARGET='{"fields":[{"id":"F_START","name":"Start date"}]}'
+expect_rc_grep 1 \
+  "error: project #6 has no 'Start date'/'Target date' fields - run 'setup-project.sh init' first" \
+  "undated exits 1 pointing to init when Start date field is missing" \
+  env FIELD_LIST_JSON="$FIELD_NO_START" \
+    bash "$SCRIPT" undated --owner o --project 6 -R o/r
+expect_rc_grep 1 \
+  "error: project #6 has no 'Start date'/'Target date' fields - run 'setup-project.sh init' first" \
+  "undated exits 1 pointing to init when Target date field is missing" \
+  env FIELD_LIST_JSON="$FIELD_NO_TARGET" \
+    bash "$SCRIPT" undated --owner o --project 6 -R o/r
+
+# --- undated fails closed on truncated item-list without suggesting --limit -
+cat > "$WORK/items-truncated.json" <<'JSON'
+{
+  "items": [
+    {
+      "id": "PVTI_1",
+      "kind": "Task",
+      "repository": "https://github.com/o/r",
+      "status": "Todo",
+      "title": "First item",
+      "content": {
+        "body": "",
+        "number": 1,
+        "repository": "o/r",
+        "title": "First item",
+        "type": "Issue",
+        "url": "https://github.com/o/r/issues/1"
+      }
+    }
+  ],
+  "totalCount": 50
+}
+JSON
+: > "$WORK/trunc-list.log"
+: > "$WORK/trunc-add.log"
+: > "$WORK/trunc-edit.log"
+: > "$WORK/trunc-field.log"
+out=$(run_undated "$WORK/items-truncated.json" "$WORK/trunc-list.log" \
+  "$WORK/trunc-add.log" "$WORK/trunc-edit.log" "$WORK/trunc-field.log")
+rc=$?
+if [ "$rc" -eq 1 ] \
+   && printf '%s\n' "$out" | grep -Fxq "error: project #6 has 50 items but only 1 were read; unable to produce a complete undated listing." \
+   && ! printf '%s\n' "$out" | grep -q -- '--limit' \
+   && ! printf '%s\n' "$out" | grep -q 'lack a Start or Target date' \
+   && ! printf '%s\n' "$out" | grep -q '^#1 ' \
+   && [ ! -s "$WORK/trunc-add.log" ] \
+   && [ ! -s "$WORK/trunc-edit.log" ]; then
+  t_ok "undated exits 1 on truncated item-list without partial listing or --limit hint"
+else
+  t_fail "undated exits 1 on truncated item-list without partial listing or --limit hint (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
+fi
+
+# --- undated bad arguments and subcommand dispatch exit 2 ------------------
+expect_rc_grep 2 'undated requires --project' \
+  "undated without --project exits 2" \
+  bash "$SCRIPT" undated --owner o -R o/r
+expect_rc_grep 2 'error: --project must be a number, got: abc' \
+  "undated rejects non-numeric --project with exit 2" \
+  bash "$SCRIPT" undated --owner o --project abc -R o/r
+expect_rc_grep 2 'unknown argument for undated: --limit' \
+  "undated rejects unsupported --limit option with exit 2" \
+  bash "$SCRIPT" undated --owner o --project 6 --limit 50 -R o/r
+expect_rc_grep 2 'missing subcommand \(init, add, dates or undated\)' \
+  "missing-subcommand usage names undated" \
+  bash "$SCRIPT"
+
+# --- help text documents undated and owner-approved proposals in ASCII -----
+out=$(bash "$SCRIPT" --help 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] \
+   && printf '%s\n' "$out" | grep -q 'setup-project.sh undated' \
+   && printf '%s\n' "$out" | grep -q 'owner' \
+   && ! printf '%s\n' "$out" | grep -q 'only when real schedule spans exist' \
+   && ! printf '%s\n' "$out" | grep -q 'without inventing dates' \
+   && ! printf '%s\n' "$out" | LC_ALL=C grep -q '[^ -~]'; then
+  t_ok "help text documents undated and proposal rule in ASCII without retired wording"
+else
+  t_fail "help text documents undated and proposal rule in ASCII without retired wording (rc=$rc)"
+  printf '%s\n' "$out" | sed 's/^/    # /'
 fi
 
 t_summary
