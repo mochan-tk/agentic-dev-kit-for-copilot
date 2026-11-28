@@ -132,6 +132,52 @@ before dispatch.
   Candidate discovery retains the existing 200-issue limit; it is not a
   claim that every eligible issue in a larger repository was enumerated.
 
+## Epic closeout & plan-health check
+
+"All sub-issues closed" is not a close rule: an Epic also carries success
+criteria and deferred items that need an explicit decision. Closing an Epic
+is therefore a recorded decision, and a read-only check finds the Epics
+where that decision is still owed.
+
+**Closeout record.** The responsible Epic orchestrator session or the human
+owner posts an Epic comment whose first line is `## Epic closeout: <summary>`
+(no leading blank line or greeting). Its body gives a disposition for every
+unchecked `Success criteria` and `Deferred from onboarding` item -- met,
+waived with a reason, moved to a named follow-up issue, or still pending --
+names any sub-issue that was not closed as completed, and states the
+decision: close now, or keep open and why. Nothing closes an Epic
+automatically, and closure authority is unchanged: the orchestrator role
+still hands closing an Epic early to a human, which includes closing it
+with items waived or still pending.
+
+**Freshness.** Epics are decomposed in rolling waves, so a record counts
+only when its `created_at` is at or after the latest sub-issue `closed_at`.
+After a later wave the earlier record is stale: post a new record, never
+edit the old one.
+
+**The check.** Run
+`.github/skills/plan-management/scripts/plan-health.sh [-R owner/repo]`.
+It is GET-only and reports each open `type:epic` issue that has at least
+one sub-issue, has every sub-issue closed, and lacks a fresh closeout
+record. Unchecked items are listed as *disposition required*, not as unmet,
+and sub-issues not closed as completed are surfaced for review. It checks
+sub-issue state; pull-request merge state is not queried separately. Epics
+with no sub-issues or with open sub-issues are never flagged.
+
+| Exit | Meaning |
+|---|---|
+| 0 | no open Epic is flagged |
+| 1 | at least one open Epic is wrap-up eligible without a fresh closeout record |
+| 2 | usage error or missing dependency |
+| 3 | uncheckable: an unreadable, incomplete, or malformed API read; stdout is empty |
+
+Treat 2 and 3 as no verdict, never as healthy. Orchestrators run the check
+in the Sync step and before reporting a phase done, then route each flagged
+Epic, with its listed items, to its Epic session or the human owner. Output
+is safe to paste: the script's own words keep `#<n>` ahead of state words,
+and a closing keyword directly before an issue reference inside echoed item
+text is displayed with `[no-auto-close]` in between.
+
 ## Command cookbook
 
 Body files start from the canonical templates bundled with this skill:

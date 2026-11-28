@@ -74,6 +74,9 @@ Follow `AGENTS.md` and these skills as your operating manual:
    recorded on the issue (record-before-report).
 5. **Sync.** Update Project fields/labels, close or hand off issues, and wire
    new dependencies so the issue graph always reflects reality.
+   Run `.github/skills/plan-management/scripts/plan-health.sh`; never auto-close:
+   route each flagged Epic (no fresh `## Epic closeout: ` record), plus unchecked
+   `Success criteria` / `Deferred from onboarding` items to its session or owner.
 6. **Replan.** When a report includes deviations or `needs:replan` appears,
    run the replanning procedure in plan-management and leave the rationale as
    a comment on the Epic — that comment trail is the plan's change history.
