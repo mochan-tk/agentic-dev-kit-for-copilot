@@ -14,9 +14,9 @@ They share one standard, not one job:
 | Mechanism | Owns | Does not own |
 |---|---|---|
 | **Rubber Duck** (supported CLI/app surfaces) | In-loop critique of plans, designs, implementations, and tests; contrasting-model blind spots | Final Task audit, formal PR approval, or unsupported surfaces |
-| **Copilot code review** | Generic bugs, vulnerabilities, logic defects, and craft in a diff or PR | Task evidence/ownership completeness or formal approval; its result is advisory |
+| **Copilot code review** | Generic bugs, vulnerabilities, logic defects, and craft in a diff or PR | Task evidence/ownership completeness or acceptance; by kit policy its findings and any approval are advisory (check 6) |
 | **Custom `reviewer`** | Task linkage, evidence, CI integrity, ownership, deviations, and governance safety | A second general code/craft pass or implementation fixes |
-| **Human + ruleset** | Requirement interpretation, exceptions, CODEOWNERS decisions, formal approval, and merge authority | Re-running the inner implementation loop |
+| **Human + ruleset** | Requirement interpretation, exceptions, CODEOWNERS decisions, acceptance, profile-dependent required review approvals, and merge authority | Re-running the inner implementation loop |
 
 Official references: [Rubber Duck](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/rubber-duck)
 and [Copilot code review](https://docs.github.com/en/copilot/concepts/agents/code-review).
@@ -74,8 +74,14 @@ reviewer is selected.
 6. **Code defects (Copilot code review + human).** Hunt for substantive bugs,
    vulnerabilities, logic errors, and performance failures beyond check 3's
    test-integrity obligation. Rubber Duck should already have challenged
-   these in-loop when supported and available. AI findings are advisory; they never
-   satisfy required approval.
+   these in-loop when supported and available. Since 2026-10-28 (GA), an
+   admin can turn on approvals in Copilot code review settings at the
+   enterprise, organization, or repository level (off by default, not
+   API-exposed, outside kit rulesets and governance sensors); a Copilot
+   `APPROVED` review then counts toward required approvals. Kit policy
+   still treats AI findings and approvals as advisory: they never replace
+   deterministic CI checks or human acceptance. Terms: "Approval terms" in
+   the [verification skill](../skills/verification/SKILL.md).
 7. **Craft (Copilot code review + human).** Treat naming, structure,
    duplication, and comment quality as lower priority than substantive
    findings. Prefer a few high-value comments over many nits; recurring nits
