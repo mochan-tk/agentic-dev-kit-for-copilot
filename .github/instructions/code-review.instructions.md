@@ -41,8 +41,16 @@ required only for `risk:high` and governance-surface Tasks (`task-routing`,
 Review routing); on ordinary Tasks the human owns checks 1–5 unless that
 reviewer is selected.
 
-1. **Evidence (custom reviewer + human).** The PR references its Task issue
-   (`Closes #<n>`) and the
+1. **Evidence (custom reviewer + human).** The PR links its Task issue in
+   the form `AGENTS.md` section 4 requires: `Closes #<n>` (or a
+   `Fixes`/`Resolves` variant) when acceptance completes before merge;
+   `Refs #<n>` when the Task declares post-merge acceptance criteria (see
+   Post-merge acceptance in `.github/skills/session-orchestration/SKILL.md`)
+   or in another section 4 `Refs` case such as a stacked non-final layer. A
+   missing Task link, or an auto-closing link while declared post-merge
+   criteria remain, must be corrected before merge. A valid link does not
+   prove the acceptance criteria are complete: the claim and Plan comments,
+   ownership (check 2), and CI integrity (check 3) still apply, and the
    evidence table maps every acceptance criterion to a command, link, or
    artifact. `REQ-###` citations are expected only where such agreements
    exist. Criteria without evidence: request changes.
