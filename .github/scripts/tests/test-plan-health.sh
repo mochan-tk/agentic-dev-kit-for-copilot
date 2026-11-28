@@ -913,7 +913,7 @@ assert_case "AC1-10 missing gh dependency: exits 2" test "$RC" -eq 2
 assert_case "AC1-10 missing gh dependency: stdout is empty" test ! -s "$WORK/out"
 assert_case "AC1-10 missing gh dependency: stderr is non-empty" test -s "$WORK/err"
 
-WANT_HELP="$(cat <<'EOF'
+cat > "$WORK/want-help" <<'EOF'
 Usage:
   plan-health.sh [-R owner/repo]
     -R, --repo owner/repo  Target repository. Default: the literal REST placeholders
@@ -946,7 +946,6 @@ Exit codes:
   2  Bad CLI usage or missing dependency (gh, jq)
   3  Uncheckable: failed, incomplete, or malformed API read (stdout is empty)
 EOF
-)"
 
 for hflag in -h --help; do
   setup_case
@@ -956,7 +955,7 @@ for hflag in -h --help; do
   assert_case "AC1-10 $hflag: zero gh calls" test "$CASE_CALLS" -eq 0
   assert_case "AC1-10 $hflag: documents GET-only, marker, neutralization, and exit codes" \
     help_has_required_terms "$WORK/out"
-  assert_stdout_exact "AC1-10 $hflag: exact help stdout" "$WANT_HELP"
+  assert_case "AC1-10 $hflag: exact help stdout" cmp -s "$WORK/want-help" "$WORK/out"
 done
 
 # ---------------------------------------------------------------------------
