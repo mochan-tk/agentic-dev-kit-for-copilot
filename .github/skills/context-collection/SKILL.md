@@ -57,6 +57,14 @@ must be re-verified before becoming an agreement.
 5. **Contradictions are content.** When two sources disagree, collect both and
    note the conflict in `INDEX.md` — resolving it is a distillation/agreement
    decision, not a collection edit.
+6. **Machine-generated memory and guidance are `ai-summary`.** When material
+   from a tool's memory or generated guidance (for example Copilot Memory
+   entries, Copilot Dreaming output, or the Copilot app's per-project memory)
+   is collected, it lands with `method: ai-summary`, never `verbatim` or
+   `export`, even when copied unchanged, and names the tool in `source`. It
+   is a lead, not a record: re-verify it against primary sources before
+   distillation. It is not canonical without the reviewed path its target
+   surface requires (see `context-distillation`).
 
 ## Definition of done for a collection pass
 
