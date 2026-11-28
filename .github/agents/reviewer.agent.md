@@ -30,8 +30,22 @@ violates a written instruction.
 
 ## Procedure
 
-1. Load the Task issue behind the PR. If the PR has no `Closes #<n>` link,
-   that alone is a `gaps` finding.
+1. Load the primary Task: the issue named by the first Task link in the PR
+   body -- `Closes #<n>` (or its `Fixes`/`Resolves` variants) or `Refs #<n>`.
+   A PR with no Task link is a `gaps` finding. Then check the link form
+   against `AGENTS.md` section 4 and Post-merge acceptance in
+   `.github/skills/session-orchestration/SKILL.md`:
+   - `Refs #<n>` is valid when the Task declares acceptance criteria that
+     stay pending until after merge, or in another `AGENTS.md` section 4
+     `Refs` case such as a stacked non-final layer. Do not mark it `gaps`
+     merely for lacking `Closes`.
+   - An auto-closing link (`Closes`/`Fixes`/`Resolves`) while declared
+     post-merge criteria remain is a `gaps` finding: correct it to
+     `Refs #<n>` before merge, preserving merge -> post-merge evidence ->
+     Outcome -> manual close.
+   - A Task whose acceptance completes before merge keeps a closing link.
+   A valid link only identifies the Task; it does not prove any acceptance
+   criterion is met (step 2).
 2. Re-derive the claim: list the acceptance criteria and the evidence offered
    for each. Verify the evidence table and CI verdict first. Re-run a command
    only to resolve evidence that is absent, contradictory, or implausible
