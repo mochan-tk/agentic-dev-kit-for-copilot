@@ -1,53 +1,64 @@
 #!/usr/bin/env bash
-# setup-project.sh — bootstrap a GitHub Projects (v2) roadmap board, add
-# Task/Epic issues, and set dates only when real schedule spans exist.
+# setup-project.sh - bootstrap a GitHub Projects (v2) roadmap board, place
+# Task/Epic issues, set owner-approved schedule spans, and list undated issues.
 #
 # Idempotent: `init` reuses an open project with the same title, skips
 # date fields that already exist, and re-links safely; `add` and `dates`
-# reuse the project item when the issue is already on the board.
+# reuse the project item when the issue is already on the board; `undated`
+# is read-only.
 #
 # Usage:
-#   setup-project.sh init  [--owner <login>] [--title <title>] [-R owner/repo]
-#   setup-project.sh add   --project <number> --issue <n>
-#                          [--owner <login>] [-R owner/repo]
-#   setup-project.sh dates --project <number> --issue <n>
-#                          --start YYYY-MM-DD --target YYYY-MM-DD
-#                          [--owner <login>] [-R owner/repo]
+#   setup-project.sh init    [--owner <login>] [--title <title>] [-R owner/repo]
+#   setup-project.sh add     --project <number> --issue <n>
+#                            [--owner <login>] [-R owner/repo]
+#   setup-project.sh dates   --project <number> --issue <n>
+#                            --start YYYY-MM-DD --target YYYY-MM-DD
+#                            [--owner <login>] [-R owner/repo]
+#   setup-project.sh undated --project <number>
+#                            [--owner <login>] [-R owner/repo]
 #   setup-project.sh --help
 #
 # Subcommands:
-#   init   Create (or reuse) a Projects v2 board titled "<repo> roadmap" by
-#          default, add DATE fields `Start date` and `Target date` and a
-#          SINGLE_SELECT field `Kind` (options Epic, Task) if missing, create
-#          the `Roadmap`, `Kanban` and `Backlog` views if missing, link
-#          the project to the repository, and print the project number and
-#          URL. Re-running is a no-op. Projects v2 boards are always
-#          user/org-owned (repo-owned boards no longer exist); the repo
-#          link makes the board show up in the repository's Projects tab.
-#   add    Add issue <n> to project <number> without inventing dates. Also
-#          sets `Kind` from `type:epic` / `type:task` when available.
-#   dates  Add issue <n> to project <number> (reusing the item when already
-#          present) and set both date fields. Dates must be YYYY-MM-DD; a
-#          target date earlier than the start date is rejected. Also sets
-#          the `Kind` field from the issue's labels (`type:epic` -> Epic,
-#          `type:task` -> Task) when the field and a matching label exist.
+#   init     Create (or reuse) a Projects v2 board titled "<repo> roadmap" by
+#            default, add DATE fields `Start date` and `Target date` and a
+#            SINGLE_SELECT field `Kind` (options Epic, Task) if missing, create
+#            the `Roadmap`, `Kanban` and `Backlog` views if missing, link
+#            the project to the repository, and print the project number and
+#            URL. Re-running is a no-op. Projects v2 boards are always
+#            user/org-owned (repo-owned boards no longer exist); the repo
+#            link makes the board show up in the repository's Projects tab.
+#   add      Add issue <n> to project <number> without changing schedule dates,
+#            so board visibility never waits for an approved schedule. Sets
+#            `Kind` from `type:epic` / `type:task` when available and prints a
+#            one-line reminder to propose a span and set it with `dates` after
+#            owner approval if dates are missing.
+#   dates    Add issue <n> to project <number> (reusing the item when already
+#            present) and write owner-approved `Start date` and `Target date`
+#            estimates (re-running replaces both dates when replanning moves a
+#            span; silent defaults are never used). Dates must be YYYY-MM-DD; a
+#            target date earlier than the start date is rejected. Also sets the
+#            `Kind` field from the issue's labels (`type:epic` -> Epic,
+#            `type:task` -> Task) when the field and a matching label exist.
+#   undated  Read-only listing of issues from the target repository on project
+#            <number> that lack `Start date` or `Target date`, ordered by issue
+#            number, with counts for skipped cross-repository and draft items.
 #
 # Options:
 #   --owner <login>          Project owner login (user or org). Default: the
 #                            owner of the target repository.
 #   --title <title>          init: board title. Default: "<repo> roadmap".
-#   --project <number>       add/dates: project number (printed by init).
+#   --project <number>       add/dates/undated: project number (printed by init).
 #   --issue <n>              add/dates: issue number to add or schedule.
-#   --start <YYYY-MM-DD>     dates: start date.
-#   --target <YYYY-MM-DD>    dates: target date (not earlier than start).
+#   --start <YYYY-MM-DD>     dates: owner-approved start date.
+#   --target <YYYY-MM-DD>    dates: owner-approved target date (>= start).
 #   -R, --repo <owner/repo>  Target repository. Default: the repository the
 #                            current directory belongs to (via `gh repo view`).
 #   -h, --help               Show this help and exit.
 #
 # Views are created by name (`Roadmap`, `Kanban`, `Backlog`) and matched by
 # name on re-runs, so an adopter's own views are never renamed or removed.
-# What stays manual: `createProjectV2View` takes only a name and a layout —
-# its `configuration` input carries `visibleFieldIds` alone — so the Roadmap
+# What stays manual: `createProjectV2View` takes only a name and a layout -
+# its `configuration` input carries `visibleFieldIds` alone - so the Roadmap
 # view's date fields and "Group by: Kind" must be set once in the UI.
 #
 # Requires: gh >= 2.45 (`gh project link`) authenticated with the `project`
@@ -376,6 +387,7 @@ cmd_add() {
   ensure_project_item "$project" "$owner"
   echo "Added/reused issue #$issue ($REPO) on project #$project."
   apply_kind "$project" "$owner" "$issue"
+  echo "Note: add does not change schedule dates. If dates are missing, propose a span and, after owner approval, set it with 'setup-project.sh dates'."
 }
 
 cmd_dates() {
@@ -444,11 +456,101 @@ cmd_dates() {
   apply_kind "$project" "$owner" "$issue"
 }
 
+cmd_undated() {
+  local owner="" project=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --owner)
+        [[ -n "${2:-}" ]] || usage_error "--owner requires a login argument"
+        owner="$2"; shift 2 ;;
+      --project)
+        [[ -n "${2:-}" ]] || usage_error "--project requires a project number"
+        project="$2"; shift 2 ;;
+      -R|--repo)
+        [[ -n "${2:-}" ]] || usage_error "$1 requires an owner/repo argument"
+        REPO="$2"; shift 2 ;;
+      -h|--help)
+        usage; exit 0 ;;
+      *)
+        usage_error "unknown argument for undated: $1" ;;
+    esac
+  done
+  [[ -n "$project" ]] || usage_error "undated requires --project"
+
+  local num_re='^[0-9]+$'
+  [[ "$project" =~ $num_re ]] \
+    || usage_error "--project must be a number, got: $project"
+
+  require_tools
+  resolve_repo
+  [[ -n "$owner" ]] || owner="$REPO_OWNER"
+
+  local start_field_id target_field_id
+  start_field_id="$(field_id "$project" "$owner" "Start date")"
+  target_field_id="$(field_id "$project" "$owner" "Target date")"
+  [[ -n "$start_field_id" && -n "$target_field_id" ]] \
+    || fail "project #$project has no 'Start date'/'Target date' fields - run 'setup-project.sh init' first"
+
+  local items_json counts returned_count total_count
+  items_json="$(gh project item-list "$project" --owner "$owner" --limit 1000 --format json)"
+  counts="$(printf '%s\n' "$items_json" | jq -r '
+    if (type == "object")
+       and ((.items // []) | type == "array")
+       and ((.totalCount // 0) | (type == "number" and . >= 0 and . == floor)) then
+      "\((.items // []) | length)\t\(.totalCount // ((.items // []) | length))"
+    else
+      error("unexpected gh project item-list JSON shape")
+    end
+  ')" || fail "could not parse 'gh project item-list' output for project #$project"
+  IFS=$'\t' read -r returned_count total_count <<<"$counts"
+  if [[ "$total_count" -gt "$returned_count" ]]; then
+    fail "project #$project has $total_count items but only $returned_count were read; unable to produce a complete undated listing."
+  fi
+
+  # `$repo` and `$project` below are jq variables, not shell expansions.
+  # shellcheck disable=SC2016
+  printf '%s\n' "$items_json" | jq -r --arg repo "$REPO" --arg project "$project" '
+    (.items // []) as $items
+    | ($repo | ascii_downcase) as $want_repo
+    | (
+        [ $items[]
+          | select((.content.type // "") == "Issue")
+          | select(((.content.repository // "") | ascii_downcase) == $want_repo)
+          | select((.content.number // null) | type == "number")
+          | select(((."start date" // "") == "") or ((."target date" // "") == ""))
+        ]
+        | sort_by(.content.number)
+      ) as $undated
+    | (
+        [ $items[]
+          | select((.content.type // "") != "DraftIssue")
+          | select((.content.repository // "") != "")
+          | select(((.content.repository | ascii_downcase) != $want_repo))
+        ]
+        | length
+      ) as $other_count
+    | (
+        [ $items[]
+          | select((.content.type // "") == "DraftIssue")
+        ]
+        | length
+      ) as $draft_count
+    | (
+        $undated[]
+        | "#\(.content.number)  kind=\(if (.kind // "") == "" then "-" else .kind end)  start=\(if (."start date" // "") == "" then "-" else ."start date" end)  target=\(if (."target date" // "") == "" then "-" else ."target date" end)  \((.content.title // .title // "") | gsub("[\\r\\n\\t]+"; " "))"
+      ),
+      (if $other_count > 0 then "Note: \($other_count) item(s) from other repositories skipped." else empty end),
+      (if $draft_count > 0 then "Note: \($draft_count) draft item(s) have no issue number and are not listed." else empty end),
+      "\($undated | length) issue(s) on project #\($project) lack a Start or Target date."
+  '
+}
+
 case "${1:-}" in
   init)      shift; cmd_init "$@" ;;
   add)       shift; cmd_add "$@" ;;
   dates)     shift; cmd_dates "$@" ;;
+  undated)   shift; cmd_undated "$@" ;;
   -h|--help) usage; exit 0 ;;
-  "")        usage_error "missing subcommand (init, add or dates)" ;;
+  "")        usage_error "missing subcommand (init, add, dates or undated)" ;;
   *)         usage_error "unknown subcommand: $1" ;;
 esac

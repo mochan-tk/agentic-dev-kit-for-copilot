@@ -262,6 +262,38 @@ inherit what this one learned.
 
 ### Unreleased
 
+- Roadmap scheduling now uses owner-approved date proposals instead of waiting
+  for pre-existing "real" dates. Decomposition (`plan-management` and
+  `breakdown-epic`) proposes `Start date` and `Target date` estimates with a
+  one-line basis (or `no dates: <reason>`) for the Epic, new Tasks, and any
+  existing undated board issues, then runs `setup-project.sh dates` only for
+  spans the owner approves and `setup-project.sh add` for the rest. `add`
+  still writes no date fields and now prints a one-line neutral schedule
+  reminder; `dates` behavior is unchanged; and a new read-only
+  `setup-project.sh undated --project <number>` subcommand lists target-repo
+  issues on a board that lack a Start or Target date (#181, derived from
+  #180).
+
+#### Migration: existing roadmap boards
+
+Upgrades refresh `.github/scripts/setup-project.sh`,
+`.github/skills/plan-management/SKILL.md`, and
+`.github/prompts/breakdown-epic.prompt.md`, and **never** modify existing
+GitHub Projects boards automatically; no command writes dates without an
+owner-approved schedule, and silent defaults remain forbidden. To populate
+timeline spans on an existing board:
+
+1. Run `bash .github/scripts/setup-project.sh undated --project <number>` to
+   list target-repository issues on the board that lack `Start date` or
+   `Target date` (read-only; cross-repository items and UI draft items without
+   an issue number are reported separately and skipped).
+2. Propose a `Start date`, `Target date`, and one-line basis (or
+   `no dates: <reason>`) for each listed issue, and get explicit owner
+   approval (or edits/decline).
+3. Run `bash .github/scripts/setup-project.sh dates --project <number> --issue <n> --start YYYY-MM-DD --target YYYY-MM-DD`
+   only for the approved spans, then record the approved schedule (or the
+   owner's decline) on the relevant Epic or tracking issue.
+
 - Documentation installation now uses `scaffold-docs.manifest`, an explicit
   eight-destination allowlist, with dedicated empty agreement/retro payloads.
   Kit context collections, numbered kit ADRs and populated kit ledgers are
