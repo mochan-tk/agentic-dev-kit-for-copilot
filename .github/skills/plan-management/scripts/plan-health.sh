@@ -314,7 +314,7 @@ if ! printf '%s\n' "$CANDIDATE_ITEMS" | jq -e --arg nk "$EPICS_NK" "$JQ_LIB"'
 fi
 
 EPICS_JSON=$(printf '%s\n' "$CANDIDATE_ITEMS" | jq --arg nk "$EPICS_NK" "$JQ_LIB"'
-  sort_by(pos_int_sort_key)
+  sort_by(.number | pos_int_sort_key)
 ')
 OPEN_COUNT=$(printf '%s\n' "$EPICS_JSON" | jq 'length')
 
