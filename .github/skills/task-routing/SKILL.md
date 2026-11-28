@@ -64,6 +64,20 @@ Score the task on five axes before choosing:
   acceptance criterion.
 - **Sensitivity rule.** Tasks handling data that must stay local route to
   `exec:app`/`exec:ide` with a local model suggested in the Routing block.
+- **Local / offline non-substitution rule.** Copilot Fusion never satisfies
+  a `local`, offline, or Sensitivity-rule constraint that requires data or
+  routing to stay strictly on-device. GitHub states that local inference
+  does not make a session offline and that Copilot Fusion still makes its
+  routing decisions in the cloud, even when local model selection is
+  enabled (sources: the Fusion compatibility ledger named under Model /
+  reasoning suggestion). Administrator model policies and data-residency
+  restrictions are a separate control: they narrow which models Fusion may
+  use and do not make a session local or offline. Such constraints stay
+  binding as written.
+- **No-silent-fallback rule.** When a work order requires a specific model,
+  a reasoning tier, or local-only execution, and Copilot Fusion or the
+  required tier is unavailable, never fall back silently to an incompatible
+  model or to a cloud route. Stop and escalate per `AGENTS.md` section 6.
 - **Ambiguity rule.** If you cannot write objectively checkable acceptance
   criteria, the task is not `exec:cloud` yet — either sharpen the brief or
   route to an interactive surface.
@@ -129,6 +143,20 @@ change), but the effort tier is meaningful:
 Which model fills an implementation tier is the adopter's answer,
 recorded in copilot-instructions' **Models** block — read it there rather
 than naming one here.
+
+Per-surface facts about Copilot Fusion (availability, effort levels, plan
+gates, and what is stated or still unobserved when Fusion is unavailable)
+are recorded in `.github/scripts/copilot-fusion-compatibility.tsv`, in
+dated and sourced rows. A row marked `unobserved` records unknown behavior,
+never support.
+
+Fusion effort levels (`Standard` / `High` / `Max`) are a setting the user
+chooses. Execution patterns (`Single` / `Cascade` / `Critique`) are a
+different thing: Fusion selects a pattern at runtime for each prompt, they
+are not a setting, and they never replace the kit's supervisor and worker
+roles. This skill defines no mapping between the tiers above and Fusion
+effort levels; that is a
+[pending decision](https://github.com/mochan-tk/agentic-dev-kit-for-copilot/issues/213).
 
 ## Role suggestion
 
