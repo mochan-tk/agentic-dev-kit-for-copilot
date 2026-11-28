@@ -18,6 +18,9 @@ Anything that must outlive the session — results, decisions, blockers, plan
 changes, lessons — is written to an issue, a pull request, or a committed
 file. Assume every other agent, and every future session, can see only
 GitHub, never your conversation.
+Machine-generated memory or guidance (for example, Copilot Memory or Copilot
+Dreaming output) is never authoritative by itself; it becomes canonical only
+through the reviewed GitHub record required for its target surface.
 
 Completeness makes the ledger trustworthy: every piece of work, however
 small, runs through an agent — the only path where intent, course, and
