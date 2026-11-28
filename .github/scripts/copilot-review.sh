@@ -81,26 +81,25 @@ valid_repo_slug() {
   return 0
 }
 
-# validate_pr_payload <raw_json> <pr_num> <want_repo_or_empty> <require_reviewers:0|1>
+# validate_pr_payload <raw_json> <pr_num> <want_repo_or_empty>
 # Prints three lines on stdout:
 #   1: base.repo.full_name
 #   2: head.sha
 #   3: pending_copilot ("1" or "0")
 validate_pr_payload() {
-  local raw="$1" pr_num="$2" want_repo="$3" req_rev="$4"
+  local raw="$1" pr_num="$2" want_repo="$3"
   printf '%s' "$raw" | jq -rs \
     --arg pr "$pr_num" \
     --arg want_repo "$want_repo" \
-    --arg req_rev "$req_rev" \
     '
     def is_int: (type == "number") and (floor == .);
     def valid_slug:
       (type == "string")
-      and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+      and test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\z")
       and (split("/") | (.[0] != "." and .[0] != ".." and .[1] != "." and .[1] != ".."));
     def valid_req_reviewer:
       (type == "object")
-      and ((has("login") | not) or .login == null or ((.login | type) == "string" and (.login | length) > 0))
+      and ((has("login") | not) or .login == null or ((.login | type) == "string" and (.login | length) > 0 and (.login | test("\\A[^[:cntrl:]]+\\z"))))
       and ((has("id") | not) or .id == null or (.id | is_int))
       and (((.login | type) == "string" and (.login | length) > 0) or (.id | is_int));
 
@@ -109,7 +108,7 @@ validate_pr_payload() {
     | if ((.number | is_int) and ((.number | tostring) == $pr)) | not then
         error("PR number mismatch")
       else . end
-    | if ((.head | type) == "object" and (.head.sha | type) == "string" and (.head.sha | test("^[0-9a-f]{40}$"))) | not then
+    | if ((.head | type) == "object" and (.head.sha | type) == "string" and (.head.sha | test("\\A[0-9a-f]{40}\\z"))) | not then
         error("invalid head.sha")
       else . end
     | if ((.base | type) == "object" and (.base.repo | type) == "object" and (.base.repo.full_name | valid_slug)) | not then
@@ -118,16 +117,12 @@ validate_pr_payload() {
     | if ($want_repo != "") and ((.base.repo.full_name | ascii_downcase) != ($want_repo | ascii_downcase)) then
         error("repository mismatch")
       else . end
-    | if $req_rev == "1" then
-        if (has("requested_reviewers") and (.requested_reviewers | type) == "array" and all(.requested_reviewers[]; valid_req_reviewer)) | not then
-          error("invalid requested_reviewers")
-        else . end
+    | if (has("requested_reviewers") and (.requested_reviewers | type) == "array" and all(.requested_reviewers[]; valid_req_reviewer)) | not then
+        error("invalid requested_reviewers")
       else . end
     | .base.repo.full_name,
       .head.sha,
-      (if $req_rev == "1" then
-         (if any(.requested_reviewers[]; (.login == "copilot-pull-request-reviewer[bot]") or (.id == 175728472)) then "1" else "0" end)
-       else "0" end)
+      (if any(.requested_reviewers[]; (.login == "copilot-pull-request-reviewer[bot]") or (.id == 175728472)) then "1" else "0" end)
     ' 2>/dev/null
 }
 
@@ -145,29 +140,41 @@ evaluate_reviews() {
     --arg pending "$pending" \
     '
     def is_int: (type == "number") and (floor == .);
+    def valid_calendar_ymd($y; $m; $d):
+      ($m >= 1 and $m <= 12 and $d >= 1) and (
+        if ($m == 4 or $m == 6 or $m == 9 or $m == 11) then $d <= 30
+        elif $m == 2 then
+          if (($y % 4 == 0) and (($y % 100 != 0) or ($y % 400 == 0))) then $d <= 29
+          else $d <= 28 end
+        else $d <= 31 end
+      );
     def valid_iso_utc:
       (type == "string")
-      and test("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?Z$");
+      and test("\\A[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?Z\\z")
+      and (
+        capture("\\A(?<y>[0-9]{4})-(?<m>[0-9]{2})-(?<d>[0-9]{2})T")
+        | valid_calendar_ymd((.y | tonumber); (.m | tonumber); (.d | tonumber))
+      );
     def norm_ts:
       if contains(".") then
-        capture("^(?<prefix>.*\\.)(?<frac>[0-9]+)Z$")
-        | .prefix + (.frac + "000000000")[0:9] + "Z"
+        capture("\\A(?<base>[^.]+)\\.(?<frac>[0-9]+)Z\\z")
+        | [ .base, (.frac | sub("0+\\z"; "")) ]
       else
-        sub("Z$"; ".000000000Z")
+        [ sub("Z\\z"; ""), "" ]
       end;
     def valid_base_entry:
       (type == "object")
       and (.id | is_int)
-      and ((.user | type) == "object" and (.user.login | type) == "string" and (.user.login | length) > 0)
+      and ((.user | type) == "object" and (.user.login | type) == "string" and (.user.login | length) > 0 and (.user.login | test("\\A[^[:cntrl:]]+\\z")))
       and ((has("is_copilot_code_review") | not) or .is_copilot_code_review == null or (.is_copilot_code_review | type) == "boolean");
     def valid_counted_entry:
-      ((.commit_id | type) == "string" and (.commit_id | test("^[0-9a-f]{40}$")))
-      and ((.state | type) == "string" and (.state | test("^[A-Z_]+$")))
+      ((.commit_id | type) == "string" and (.commit_id | test("\\A[0-9a-f]{40}\\z")))
+      and ((.state | type) == "string" and (.state | test("\\A[A-Z_]+\\z")))
       and (.submitted_at | valid_iso_utc)
       and (
         (has("copilot_code_review_effort") | not)
         or .copilot_code_review_effort == null
-        or ((.copilot_code_review_effort | type) == "string" and (.copilot_code_review_effort | test("^[A-Za-z0-9_-]+$")))
+        or ((.copilot_code_review_effort | type) == "string" and (.copilot_code_review_effort | test("\\A[A-Za-z0-9_-]+\\z")))
       );
 
     if length != 1 then error("expected single slurped JSON array") else .[0] end
@@ -338,7 +345,7 @@ if [ "$subcmd" = "status" ]; then
 
   pr1_parsed=""
   pr1_val_rc=0
-  pr1_parsed="$(validate_pr_payload "$pr1_raw" "$pr" "$repo_arg" "1")" || pr1_val_rc=$?
+  pr1_parsed="$(validate_pr_payload "$pr1_raw" "$pr" "$repo_arg")" || pr1_val_rc=$?
   [ "$pr1_val_rc" -eq 0 ] && [ -n "$pr1_parsed" ] || die_uncheckable "malformed or mismatched pull request payload"
 
   resolved_repo=""
@@ -384,7 +391,7 @@ EOF
 
   pr2_parsed=""
   pr2_val_rc=0
-  pr2_parsed="$(validate_pr_payload "$pr2_raw" "$pr" "$resolved_repo" "1")" || pr2_val_rc=$?
+  pr2_parsed="$(validate_pr_payload "$pr2_raw" "$pr" "$resolved_repo")" || pr2_val_rc=$?
   [ "$pr2_val_rc" -eq 0 ] && [ -n "$pr2_parsed" ] || die_uncheckable "malformed or mismatched final pull request payload"
 
   final_repo=""
@@ -418,7 +425,7 @@ req_pr_raw="$(gh api "$first_target" --method GET 2>/dev/null)" || req_pr_rc=$?
 
 req_pr_parsed=""
 req_pr_val_rc=0
-req_pr_parsed="$(validate_pr_payload "$req_pr_raw" "$pr" "$repo_arg" "0")" || req_pr_val_rc=$?
+req_pr_parsed="$(validate_pr_payload "$req_pr_raw" "$pr" "$repo_arg")" || req_pr_val_rc=$?
 [ "$req_pr_val_rc" -eq 0 ] && [ -n "$req_pr_parsed" ] || die_uncheckable "malformed or mismatched pull request payload"
 
 resolved_repo=""
