@@ -579,7 +579,7 @@ fi
 expect_rc_grep 2 'undated requires --project' \
   "undated without --project exits 2" \
   bash "$SCRIPT" undated --owner o -R o/r
-expect_rc_grep 2 '--project must be a number, got: abc' \
+expect_rc_grep 2 'error: --project must be a number, got: abc' \
   "undated rejects non-numeric --project with exit 2" \
   bash "$SCRIPT" undated --owner o --project abc -R o/r
 expect_rc_grep 2 'unknown argument for undated: --limit' \
