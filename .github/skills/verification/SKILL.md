@@ -63,16 +63,44 @@ guides capture and review, not runtime enforcement or proven future compliance.
      Follow [Code Review Standards](../../instructions/code-review.instructions.md),
      "Session availability", for actual tool availability and the once-only fallback.
    - **Generic code review:** Copilot code review looks for bugs, security
-     vulnerabilities, and logic defects in a diff or PR. Its findings are
-     advisory and do not satisfy human approval.
+     vulnerabilities, and logic defects in a diff or PR.
+     Since 2026-10-28 (GA), Copilot can also submit an `APPROVED` review
+     that counts toward required approvals, but only where admins turn
+     approvals on in Copilot code review settings at the enterprise,
+     organization, or repository level. That setting is off by default, is
+     not API-exposed, and is neither configured nor read by
+     `setup-ruleset.sh` or `governance-status.sh`. Kit policy: Copilot
+     findings and approvals stay advisory in this workflow and never
+     replace deterministic CI checks or human acceptance.
    - **Task-contract audit:** the custom `reviewer` checks Task linkage,
      acceptance evidence, CI/check integrity, File ownership, silent
      deviations, and protected-governance changes. It is required for
      `risk:high` and governance-surface Tasks, and optional otherwise
      (`task-routing`, Review routing).
-4. **Human review** — judgment: is this the *right* change? Protected by
-   branch ruleset (required PR + required checks + human approval on
-   agent-authored PRs).
+4. **Human review** — judgment: is this the *right* change?
+   Branch rulesets require a PR and the required checks; the required
+   approving-review count depends on the `setup-ruleset.sh` profile
+   (`solo` and `team`: one; `single-maintainer`: zero). In every profile,
+   human acceptance and merge authority still govern (see Approval terms).
+
+**Approval terms.** Keep these four apart in reviews and records:
+
+- **Review approval:** a GitHub PR review in `APPROVED` state, by a human
+  or, where Copilot code review settings allow it, by Copilot. It can
+  count toward a ruleset's required approving reviews. An "Approval
+  recommended" assessment on a `COMMENTED` review is not a review approval.
+- **Workflow-run approval:** authorizing a GitHub Actions run held at
+  `action_required`. It lets checks run; it approves no change.
+- **Acceptance:** the kit-policy judgment by a human reviewer or owner that
+  the Task's objective, evidence, and scope are met. No AI review or
+  approval supplies it, and a profile that requires zero approvals still
+  requires it.
+- **Merge authority:** the human owner's or maintainer's decision to merge
+  into the protected branch once the ruleset's requirements are met and
+  acceptance is recorded. That human, or an agent acting on their recorded
+  authorization, may execute the merge. Whether a governance profile lets
+  a Copilot approval satisfy merge requirements is a separate decision
+  that this skill does not make.
 
 Never compensate for a lower layer at a higher one ("reviewer will catch it")
 and never weaken a lower layer to pass ("delete the flaky test"). A failing
