@@ -50,7 +50,7 @@ per §6 when the plan breaks. For trivial tasks the supervisor — and only a
 Task supervisor, never a conductor — may implement directly, declared in
 the plan comment ("no worker will be spawned").
 Stacked PRs = N sequential workers (only the final layer carries
-`Closes #<n>`, earlier layers `Refs #<n>`; activation gated by #89).
+`Closes #<n>`, earlier layers `Refs #<n>`; not adopted -- pending the [stacked-PRs formalization decision](https://github.com/mochan-tk/agentic-dev-kit-for-copilot/issues/202)).
 Branch: `task/<issue-number>-<short-slug>`; a managed surface's generated
 prefix is an accepted equivalent. The PR links the issue with `Closes #<n>`
 — `Refs #<n>` when acceptance includes post-merge steps: close manually
