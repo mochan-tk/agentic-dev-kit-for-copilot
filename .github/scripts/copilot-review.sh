@@ -445,8 +445,8 @@ post_rc=0
 post_out="$(gh "${post_args[@]}" 2>/dev/null)" || post_rc=$?
 : "$post_rc"
 
-status_line="$(printf '%s\n' "$post_out" | awk 'NR == 1 { sub(/\r$/, ""); print; exit }')"
-if ! printf '%s\n' "$status_line" | grep -Eq '^HTTP/[0-9]+(\.[0-9]+)? [1-5][0-9][0-9]([[:space:]].*)?$'; then
+status_line="$(printf '%s\n' "$post_out" | awk 'NR == 1 { sub(/\r$/, ""); print }')"
+if [ "$(printf '%s\n' "$status_line" | grep -Ec '^HTTP/[0-9]+(\.[0-9]+)? [1-5][0-9][0-9]([[:space:]].*)?$' || true)" != "1" ]; then
   die_uncheckable "POST response missing parseable HTTP status line"
 fi
 
