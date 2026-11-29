@@ -87,6 +87,122 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/plan-health.XXXXXX" 2>/dev/null) \
 [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]] \
   || uncheckable "temporary workspace is unavailable"
 trap 'rm -rf "$WORK_DIR"' EXIT
+AWK_LEX_FILE="$WORK_DIR/lex.awk"
+
+cat > "$AWK_LEX_FILE" <<'AWK'
+BEGIN {
+  RS = "\""
+  for (i = 1; i <= 255; i++) {
+    ord[sprintf("%c", i)] = i
+  }
+  in_str = 0
+}
+
+function check_utf8(str,    s, n, p, b1, b2, b3, b4) {
+  s = str
+  gsub(/[ -~]+/, " ", s)
+  n = length(s)
+  p = 1
+  while (p <= n) {
+    b1 = ord[substr(s, p, 1)]
+    if (b1 >= 32 && b1 <= 127) {
+      p++
+    } else if (b1 >= 194 && b1 <= 223) {
+      if (p + 1 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      if (b2 < 128 || b2 > 191) return 0
+      p += 2
+    } else if (b1 == 224) {
+      if (p + 2 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      if (b2 < 160 || b2 > 191 || b3 < 128 || b3 > 191) return 0
+      p += 3
+    } else if ((b1 >= 225 && b1 <= 236) || (b1 >= 238 && b1 <= 239)) {
+      if (p + 2 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      if (b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191) return 0
+      p += 3
+    } else if (b1 == 237) {
+      if (p + 2 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      if (b2 < 128 || b2 > 159 || b3 < 128 || b3 > 191) return 0
+      p += 3
+    } else if (b1 == 240) {
+      if (p + 3 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      b4 = ord[substr(s, p + 3, 1)]
+      if (b2 < 144 || b2 > 191 || b3 < 128 || b3 > 191 || b4 < 128 || b4 > 191) return 0
+      p += 4
+    } else if (b1 >= 241 && b1 <= 243) {
+      if (p + 3 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      b4 = ord[substr(s, p + 3, 1)]
+      if (b2 < 128 || b2 > 191 || b3 < 128 || b3 > 191 || b4 < 128 || b4 > 191) return 0
+      p += 4
+    } else if (b1 == 244) {
+      if (p + 3 > n) return 0
+      b2 = ord[substr(s, p + 1, 1)]
+      b3 = ord[substr(s, p + 2, 1)]
+      b4 = ord[substr(s, p + 3, 1)]
+      if (b2 < 128 || b2 > 143 || b3 < 128 || b3 > 191 || b4 < 128 || b4 > 191) return 0
+      p += 4
+    } else {
+      return 0
+    }
+  }
+  return 1
+}
+
+function lex_outside(str,    rem, out, tok) {
+  rem = str
+  out = ""
+  while (length(rem) > 0) {
+    if (match(rem, /^( |\t|\r|\n|[][{}:,])+/)) {
+      out = out substr(rem, 1, RLENGTH)
+      rem = substr(rem, RLENGTH + 1)
+    } else if (match(rem, /^(true|false|null)/)) {
+      tok = substr(rem, 1, RLENGTH)
+      rem = substr(rem, RLENGTH + 1)
+      if (rem != "" && rem !~ /^( |\t|\r|\n|[][{}:,])/) exit 10
+      out = out tok
+    } else if (match(rem, /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/)) {
+      tok = substr(rem, 1, RLENGTH)
+      rem = substr(rem, RLENGTH + 1)
+      if (rem != "" && rem !~ /^( |\t|\r|\n|[][{}:,])/) exit 10
+      out = out "{\"" nk "\":\"" tok "\"}"
+    } else {
+      exit 10
+    }
+  }
+  return out
+}
+
+{
+  if (NR > 1) printf "\""
+  if (!in_str) {
+    printf "%s", lex_outside($0)
+    in_str = 1
+  } else {
+    if (!check_utf8($0)) exit 11
+    printf "%s", $0
+    bs = 0
+    pos = length($0)
+    while (pos >= 1 && substr($0, pos, 1) == "\\") {
+      bs++
+      pos--
+    }
+    if (bs % 2 == 0) in_str = 0
+  }
+}
+END {
+  if (!in_str) exit 10
+}
+AWK
 
 if [[ "$REPO_SET" -eq 1 ]]; then
   REPO_PATH="repos/$REPO"
@@ -236,34 +352,31 @@ MERGED_JSON=""
 CURRENT_NK=""
 fetch_merged_array() {
   local label="$1" endpoint="$2"
-  local raw_file="$WORK_DIR/raw.json" utf8_file="$WORK_DIR/utf8.check" lex_file="$WORK_DIR/lex.json"
-  local rc=0
+  local raw_file="$WORK_DIR/raw.json" lex_file="$WORK_DIR/lex.json"
+  local rc=0 awk_rc=0
   : > "$raw_file"
   api_get "$endpoint" --paginate --slurp >"$raw_file" 2>/dev/null || rc=$?
   if [[ "$rc" -ne 0 ]]; then
+    rm -f "$raw_file"
     uncheckable "$label API read failed (exit $rc)"
   fi
   local raw_bytes non_nul_bytes
   raw_bytes=$(wc -c < "$raw_file" | tr -d '[:space:]')
   non_nul_bytes=$(LC_ALL=C tr -d '\000' < "$raw_file" | wc -c | tr -d '[:space:]')
   if [[ "$raw_bytes" -eq 0 || "$raw_bytes" -ne "$non_nul_bytes" ]]; then
+    rm -f "$raw_file"
     uncheckable "$label response is empty or contains NUL bytes"
   fi
-  if ! jq -Rrsj '.' "$raw_file" >"$utf8_file" 2>/dev/null || ! cmp -s "$raw_file" "$utf8_file"; then
-    uncheckable "$label response contains invalid UTF-8 byte sequence"
-  fi
   if ! jq -se 'length == 1' "$raw_file" >/dev/null 2>&1; then
+    rm -f "$raw_file"
     uncheckable "$label response is malformed JSON or not a single document"
-  fi
-  local rfc8259_re='\A(?>(?:[ \t\r\n]++|[\[\]{}:,]|(?:true|false|null)(?=[ \t\r\n,\]\}]|\z)|"(?>(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*+)"|-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+(?=[ \t\r\n,\]\}]|\z))*+)\z'
-  if ! jq -Rse --arg re "$rfc8259_re" 'test($re)' "$raw_file" >/dev/null 2>&1; then
-    uncheckable "$label response violates strict RFC 8259 JSON token syntax"
   fi
   if ! jq -e '
     type == "array" and length > 0
     and all(.[]; type == "array" and length <= 100)
     and all(.[0:-1][]; length == 100)
   ' "$raw_file" >/dev/null 2>&1; then
+    rm -f "$raw_file"
     uncheckable "$label response has invalid or incomplete page structure"
   fi
   # $ks and $c in the jq filter are jq-scoped bindings over decoded object keys.
@@ -271,18 +384,28 @@ fetch_merged_array() {
   CURRENT_NK=$(jq -r '
     ([.. | objects | keys_unsorted[]] | unique) as $ks
     | [range(0; ($ks | length) + 1) | "__ph_num_\(.)__" | select(. as $c | ($ks | index($c)) == null)][0]
-  ' "$raw_file" 2>/dev/null) \
-    || uncheckable "$label numeric wrapper key selection failed"
-  [[ -n "$CURRENT_NK" ]] || uncheckable "$label numeric wrapper key is empty"
-  # $nk in the jq filter refers to the --arg binding, not a shell variable.
-  # shellcheck disable=SC2016
-  jq -Rrs --arg nk "$CURRENT_NK" '
-    gsub("(?<str>\"(?>(?:[^\"\\\\\\x00-\\x1f]++|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*+)\")|(?<num>-?(?:0|[1-9][0-9]*+)(?:\\.[0-9]++)?+(?:[eE][+-]?+[0-9]++)?+)";
-      if .str != null then .str else {($nk): .num} | tojson end)
-  ' "$raw_file" >"$lex_file" \
-    || uncheckable "$label lexical number preservation failed"
-  MERGED_JSON=$(jq 'add' "$lex_file") \
-    || uncheckable "$label page merge failed"
+  ' "$raw_file" 2>/dev/null) || {
+    rm -f "$raw_file"
+    uncheckable "$label numeric wrapper key selection failed"
+  }
+  if [[ -z "$CURRENT_NK" ]]; then
+    rm -f "$raw_file"
+    uncheckable "$label numeric wrapper key is empty"
+  fi
+  LC_ALL=C awk -v nk="$CURRENT_NK" -f "$AWK_LEX_FILE" "$raw_file" >"$lex_file" || awk_rc=$?
+  rm -f "$raw_file"
+  if [[ "$awk_rc" -eq 11 ]]; then
+    rm -f "$lex_file"
+    uncheckable "$label response contains invalid UTF-8 byte sequence"
+  elif [[ "$awk_rc" -ne 0 ]]; then
+    rm -f "$lex_file"
+    uncheckable "$label response violates strict RFC 8259 JSON token syntax"
+  fi
+  MERGED_JSON=$(jq 'add' "$lex_file") || {
+    rm -f "$lex_file"
+    uncheckable "$label page merge failed"
+  }
+  rm -f "$lex_file"
   if ! printf '%s\n' "$MERGED_JSON" | jq -e --arg nk "$CURRENT_NK" "$JQ_LIB"'
     type == "array"
     and all(.[]; is_json_object and (.id | valid_pos_int))
