@@ -1174,6 +1174,85 @@ assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling
 assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling: stderr is empty" test ! -s "$WORK/err"
 assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling: exact stdout" cmp -s "$WORK/want-1e100001" "$WORK/out"
 
+# Multi-byte UTF-8 (3-byte U+20AC and 4-byte U+1F680) straddling 4095-byte buffer
+# boundaries (offsets 4092..4095 and 8187..8189) in >8 KB single-line JSON responses
+UTF8_ROCKET="$(printf '\360\237\232\200')"
+
+check_utf8_boundary_healthy() {
+  local sym_label="$1" sym_bytes="$2" sym_len="$3" off="$4"
+  local prefix='[[{"id":1,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":0},"body":"'
+  local suffix='"}]]'
+  local pad1_len=$((off - ${#prefix}))
+  local pad2_len=$((8600 - off))
+  local pad1 pad2 sliced
+  pad1="$(printf '%*s' "$pad1_len" '' | tr ' ' 'a')"
+  pad2="$(printf '%*s' "$pad2_len" '' | tr ' ' 'b')"
+  setup_case
+  printf '%s%s%s%s%s' "$prefix" "$pad1" "$sym_bytes" "$pad2" "$suffix" > "$WORK/fixtures/epics.json"
+  printf '[[]]\n' > "$WORK/fixtures/sub-1.json"
+  sliced="$(dd if="$WORK/fixtures/epics.json" bs=1 skip="$off" count="$sym_len" 2>/dev/null)"
+  assert_case "UTF-8 boundary healthy ($sym_label at offset $off, >8KB): fixture offset exact" \
+    test "$sliced" = "$sym_bytes"
+  run_sensor -R fixture/repo
+  assert_case "UTF-8 boundary healthy ($sym_label at offset $off, >8KB): exits 0" test "$RC" -eq 0
+  assert_case "UTF-8 boundary healthy ($sym_label at offset $off, >8KB): stderr is empty" test ! -s "$WORK/err"
+  assert_stdout_exact "UTF-8 boundary healthy ($sym_label at offset $off, >8KB): exact OK line" "$WANT_OK_1"
+}
+
+check_utf8_boundary_flagged() {
+  local sym_label="$1" sym_bytes="$2" sym_len="$3" off="$4"
+  local pre1='[[{"id":1,"number":1,"state":"open","comments":0,"repository_url":"https://api.github.com/repos/fixture/repo","sub_issues_summary":{"total":1},"body":"# Notes\n'
+  local pre2='\n### Success criteria\n- [ ] Preserve '
+  local post1=' intact\n# Footer\n'
+  local post2='"}]]'
+  local fixed_len=$(( ${#pre1} + ${#pre2} ))
+  local pad1_len=$((off - fixed_len))
+  local pad2_len=$((8600 - off))
+  local pad1 pad2 sliced want_flagged
+  pad1="$(printf '%*s' "$pad1_len" '' | tr ' ' 'p')"
+  pad2="$(printf '%*s' "$pad2_len" '' | tr ' ' 'q')"
+  setup_case
+  printf '%s%s%s%s%s%s%s' "$pre1" "$pad1" "$pre2" "$sym_bytes" "$post1" "$pad2" "$post2" > "$WORK/fixtures/epics.json"
+  jq -cn '[[{id: 201, number: 3, state: "closed", state_reason: "completed", closed_at: "2026-10-31T10:00:00Z", repository_url: "https://api.github.com/repos/fixture/repo"}]]' > "$WORK/fixtures/sub-1.json"
+  printf '[[]]' > "$WORK/fixtures/comments-1.json"
+  sliced="$(dd if="$WORK/fixtures/epics.json" bs=1 skip="$off" count="$sym_len" 2>/dev/null)"
+  assert_case "UTF-8 boundary flagged ($sym_label at offset $off, >8KB): fixture offset exact" \
+    test "$sliced" = "$sym_bytes"
+  want_flagged="$(printf '%s\n' \
+    'Epic #1 (open; 1/1 sub-issues closed; closeout: missing)' \
+    "  disposition required - Success criteria: Preserve ${sym_bytes} intact" \
+    'plan-health: FLAGGED - 1 of 1 open Epic(s) wrap-up eligible without a fresh closeout record.' \
+    'Route each closure decision to the responsible Epic orchestrator session or the human owner; plan-health is read-only and never closes or edits issues.')"
+  run_sensor -R fixture/repo
+  assert_case "UTF-8 boundary flagged ($sym_label at offset $off, >8KB): exits 1" test "$RC" -eq 1
+  assert_case "UTF-8 boundary flagged ($sym_label at offset $off, >8KB): stderr is empty" test ! -s "$WORK/err"
+  assert_stdout_exact "UTF-8 boundary flagged ($sym_label at offset $off, >8KB): intact UTF-8 stdout" "$want_flagged"
+}
+
+for off3 in 4093 4094 4095 8188 8189; do
+  check_utf8_boundary_healthy "U+20AC" "$UTF8_EURO" 3 "$off3"
+  check_utf8_boundary_flagged "U+20AC" "$UTF8_EURO" 3 "$off3"
+done
+
+for off4 in 4092 4093 4094 4095 8187 8188 8189; do
+  check_utf8_boundary_healthy "U+1F680" "$UTF8_ROCKET" 4 "$off4"
+  check_utf8_boundary_flagged "U+1F680" "$UTF8_ROCKET" 4 "$off4"
+done
+
+# Fresh closeout comment in >8 KB single-line comments JSON with U+20AC at 4093 and U+1F680 at 8188
+setup_case
+jq -cn '[[{id: 1, number: 1, state: "open", comments: 1, repository_url: "https://api.github.com/repos/fixture/repo", sub_issues_summary: {total: 1}, body: "### Success criteria\n- [ ] Item\n"}]]' > "$WORK/fixtures/epics.json"
+jq -cn '[[{id: 2, number: 2, state: "closed", state_reason: "completed", closed_at: "2026-10-31T10:00:00Z", repository_url: "https://api.github.com/repos/fixture/repo"}]]' > "$WORK/fixtures/sub-1.json"
+CMT_PRE='[[{"id":301,"created_at":"2026-11-01T00:00:00Z","body":"## Epic closeout: '
+CMT_PAD1="$(printf '%*s' $((4093 - ${#CMT_PRE})) '' | tr ' ' 'm')"
+CMT_PAD2="$(printf '%*s' $((8188 - 4096)) '' | tr ' ' 'n')"
+CMT_PAD3="$(printf '%*s' 500 '' | tr ' ' 'z')"
+printf '%s%s%s%s%s%s"}]]' "$CMT_PRE" "$CMT_PAD1" "$UTF8_EURO" "$CMT_PAD2" "$UTF8_ROCKET" "$CMT_PAD3" > "$WORK/fixtures/comments-1.json"
+run_sensor -R fixture/repo
+assert_case "UTF-8 boundary in >8KB single-line comments JSON (4093 & 8188): exits 0" test "$RC" -eq 0
+assert_case "UTF-8 boundary in >8KB single-line comments JSON (4093 & 8188): stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "UTF-8 boundary in >8KB single-line comments JSON (4093 & 8188): exact OK line" "$WANT_OK_1"
+
 # ---------------------------------------------------------------------------
 # AC1-11: cumulative call-log GET-only proof & global link-hygiene check
 # ---------------------------------------------------------------------------
