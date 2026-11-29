@@ -182,12 +182,16 @@ JQ_LIB='
     norm_pos_int as $p
     | dec_add(($p[0] | length | tostring); $p[1]) as $dlen
     | [($dlen | length), $dlen, $p[0]];
+  def repeat_zeros($z):
+    if $z == "0" then ""
+    else
+      reduce ($z | explode[]) as $ch (
+        "";
+        (. + . + . + . + . + . + . + . + . + .) + (("0" * ($ch - 48)) // "")
+      )
+    end;
   def format_pos_int:
-    norm_pos_int
-    | if .[1] == "0" then .[0]
-      elif dec_cmp(.[1]; "100000") <= 0 then .[0] + (("0" * (.[1] | tonumber)) // "")
-      else error("issue number exceeds addressable length")
-      end;
+    norm_pos_int | .[0] + repeat_zeros(.[1]);
   def valid_pos_int:
     norm_pos_int != null;
   def valid_nonneg_int:
