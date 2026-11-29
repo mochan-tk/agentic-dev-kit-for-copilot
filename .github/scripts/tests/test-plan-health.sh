@@ -881,18 +881,6 @@ cat > "$WORK/fixtures/epics.json" <<'JSON'
 JSON
 assert_uncheckable "AC1-09 escaped-key object id cannot spoof numeric wrapper" "id|Epic|metadata"
 
-setup_valid_single_epic
-cat > "$WORK/fixtures/sub-1.json" <<'JSON'
-[[{"id":209,"number":1e100001,"state":"open","state_reason":null,"closed_at":null,"repository_url":"https://api.github.com/repos/fixture/repo"}]]
-JSON
-assert_uncheckable "AC1-09 unaddressable open sub-issue number (1e100001) rejected before skip" "sub-issue|number"
-
-setup_valid_single_epic
-cat > "$WORK/fixtures/sub-1.json" <<'JSON'
-[[{"id":209,"number":1e100001,"state":"closed","state_reason":"completed","closed_at":"2026-10-31T10:00:00Z","repository_url":"https://api.github.com/repos/fixture/repo"}]]
-JSON
-assert_uncheckable "AC1-09 unaddressable completed sub-issue number (1e100001) rejected" "sub-issue|number"
-
 # ---------------------------------------------------------------------------
 # AC1-10: bad CLI arguments -> exit 2, empty stdout, 0 gh calls; -h/--help -> 0
 # ---------------------------------------------------------------------------
@@ -1150,6 +1138,41 @@ run_sensor -R fixture/repo
 assert_case "Supporting signed-zero counts (-0, -0.0) alone: exits 0" test "$RC" -eq 0
 assert_case "Supporting signed-zero counts (-0, -0.0) alone: stderr is empty" test ! -s "$WORK/err"
 assert_stdout_exact "Supporting signed-zero counts (-0, -0.0) alone: exact OK line" "$WANT_OK_1"
+
+# Ceiling-free sub-issue numbers (1e100001 open and not_planned closed) without tonumber truncation
+setup_case
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id": 1, "number": 1, "state": "open", "comments": 0, "repository_url": "https://api.github.com/repos/fixture/repo", "sub_issues_summary": {"total": 1}, "body": ""}]]
+JSON
+cat > "$WORK/fixtures/sub-1.json" <<'JSON'
+[[{"id": 209, "number": 1e100001, "state": "open", "state_reason": null, "closed_at": null, "repository_url": "https://api.github.com/repos/fixture/repo"}]]
+JSON
+run_sensor -R fixture/repo
+assert_case "Supporting 1e100001 open sub-issue number without ceiling: exits 0" test "$RC" -eq 0
+assert_case "Supporting 1e100001 open sub-issue number without ceiling: stderr is empty" test ! -s "$WORK/err"
+assert_stdout_exact "Supporting 1e100001 open sub-issue number without ceiling: exact OK line" "$WANT_OK_1"
+
+setup_case
+cat > "$WORK/fixtures/epics.json" <<'JSON'
+[[{"id": 1, "number": 1, "state": "open", "comments": 0, "repository_url": "https://api.github.com/repos/fixture/repo", "sub_issues_summary": {"total": 1}, "body": ""}]]
+JSON
+cat > "$WORK/fixtures/sub-1.json" <<'JSON'
+[[{"id": 209, "number": 1e100001, "state": "closed", "state_reason": "not_planned", "closed_at": "2026-10-31T10:00:00Z", "repository_url": "https://api.github.com/repos/fixture/repo"}]]
+JSON
+printf '[[]]\n' > "$WORK/fixtures/comments-1.json"
+# jq variables ($c, $big) intentionally stay literal for jq.
+# shellcheck disable=SC2016
+jq -rn '
+  ("1" + reduce ("100001" | explode[]) as $c (""; (. + . + . + . + . + . + . + . + . + .) + (("0" * ($c - 48)) // ""))) as $big
+  | "Epic #1 (open; 1/1 sub-issues closed; closeout: missing)\n" +
+    "  review - sub-issue #\($big) state_reason: not_planned\n" +
+    "plan-health: FLAGGED - 1 of 1 open Epic(s) wrap-up eligible without a fresh closeout record.\n" +
+    "Route each closure decision to the responsible Epic orchestrator session or the human owner; plan-health is read-only and never closes or edits issues."
+' > "$WORK/want-1e100001"
+run_sensor -R fixture/repo
+assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling: exits 1" test "$RC" -eq 1
+assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling: stderr is empty" test ! -s "$WORK/err"
+assert_case "Supporting 1e100001 not_planned sub-issue formatted without ceiling: exact stdout" cmp -s "$WORK/want-1e100001" "$WORK/out"
 
 # ---------------------------------------------------------------------------
 # AC1-11: cumulative call-log GET-only proof & global link-hygiene check
