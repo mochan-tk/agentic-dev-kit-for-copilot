@@ -243,11 +243,28 @@ review_json() {
       else . + { copilot_code_review_effort: $eff } end'
 }
 
+awk 'BEGIN {
+  chunk = sprintf("%1024s", "");
+  gsub(/ /, "a", chunk);
+  for (i = 0; i < 1024; i++) printf "%s", chunk;
+}' > "$WORK/pad-1mib.txt"
+
 set_post() {
   local rc="$1" status_line="$2" body_text="$3"
   printf '%s\n' "$rc" > "$CASE_DIR/post.rc"
   printf '%s\r\nContent-Type: application/json; charset=utf-8\r\n\r\n%s\n' \
     "$status_line" "$body_text" > "$CASE_DIR/post.http"
+}
+
+set_large_post() {
+  local rc="$1" status_line="$2" prefix_json="$3"
+  printf '%s\n' "$rc" > "$CASE_DIR/post.rc"
+  {
+    printf '%s\r\nContent-Type: application/json; charset=utf-8\r\n\r\n%s,"pad":"' \
+      "$status_line" "$prefix_json"
+    cat "$WORK/pad-1mib.txt"
+    printf '"}\n'
+  } > "$CASE_DIR/post.http"
 }
 
 # assert_case <name> <want_rc> <want_stdout> <want_calls> <custom_path_or_-> <direct_or_bash> [helper args...]
@@ -1153,5 +1170,55 @@ export TMPDIR="$WORK/ro-tmp"
 assert_case "memory-only: --help writes zero temp files under unwritable TMPDIR" 0 \
 "__NONEMPTY_HELP__" "" "-" "bash" --help
 export TMPDIR="$ORIG_TMPDIR"
+
+# ==========================================================================
+# 10. Large (~1 MiB) POST response bodies (no SIGPIPE rc=141 under pipefail)
+# ==========================================================================
+
+reset_case
+set_pr 1 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+set_large_post 1 "HTTP/2.0 422 Unprocessable Entity" '{"message":"Validation Failed","failure_reason":"NO_QUOTA"'
+assert_case "execute: HTTP 422 with ~1 MiB JSON body emits state=unavailable without SIGPIPE" 1 \
+"pr=9
+head_sha=$HEAD_SHA
+mode=execute
+endpoint=POST /repos/$FIX_REPO/pulls/9/copilot-code-review
+effort_requested=default
+state=unavailable
+http_status=422
+reason=NO_QUOTA" \
+"api repos/$FIX_REPO/pulls/9 --method GET
+api repos/$FIX_REPO/pulls/9/copilot-code-review --method POST --include" \
+"-" "bash" request --pr 9 -R "$FIX_REPO" --execute
+
+reset_case
+set_pr 1 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+set_large_post 0 "HTTP/2.0 201 Created" '{"state":"PENDING"'
+assert_case "execute: HTTP 201 with ~1 MiB JSON body emits state=requested without SIGPIPE" 0 \
+"pr=9
+head_sha=$HEAD_SHA
+mode=execute
+endpoint=POST /repos/$FIX_REPO/pulls/9/copilot-code-review
+effort_requested=default
+state=requested
+http_status=201" \
+"api repos/$FIX_REPO/pulls/9 --method GET
+api repos/$FIX_REPO/pulls/9/copilot-code-review --method POST --include" \
+"-" "bash" request --pr 9 -R "$FIX_REPO" --execute
+
+reset_case
+set_pr 1 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+set_large_post 1 "HTTP/2.0 409 Conflict" '{"message":"Copilot code review is already pending"'
+assert_case "execute: HTTP 409 with ~1 MiB JSON body emits state=requested without SIGPIPE" 0 \
+"pr=9
+head_sha=$HEAD_SHA
+mode=execute
+endpoint=POST /repos/$FIX_REPO/pulls/9/copilot-code-review
+effort_requested=balanced
+state=requested
+http_status=409" \
+"api repos/$FIX_REPO/pulls/9 --method GET
+api repos/$FIX_REPO/pulls/9/copilot-code-review --method POST --include -f review_effort=balanced" \
+"-" "bash" request --pr 9 -R "$FIX_REPO" --effort balanced --execute
 
 t_summary
