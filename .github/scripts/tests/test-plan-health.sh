@@ -881,6 +881,18 @@ cat > "$WORK/fixtures/epics.json" <<'JSON'
 JSON
 assert_uncheckable "AC1-09 escaped-key object id cannot spoof numeric wrapper" "id|Epic|metadata"
 
+setup_valid_single_epic
+cat > "$WORK/fixtures/sub-1.json" <<'JSON'
+[[{"id":209,"number":1e100001,"state":"open","state_reason":null,"closed_at":null,"repository_url":"https://api.github.com/repos/fixture/repo"}]]
+JSON
+assert_uncheckable "AC1-09 unaddressable open sub-issue number (1e100001) rejected before skip" "sub-issue|number"
+
+setup_valid_single_epic
+cat > "$WORK/fixtures/sub-1.json" <<'JSON'
+[[{"id":209,"number":1e100001,"state":"closed","state_reason":"completed","closed_at":"2026-10-31T10:00:00Z","repository_url":"https://api.github.com/repos/fixture/repo"}]]
+JSON
+assert_uncheckable "AC1-09 unaddressable completed sub-issue number (1e100001) rejected" "sub-issue|number"
+
 # ---------------------------------------------------------------------------
 # AC1-10: bad CLI arguments -> exit 2, empty stdout, 0 gh calls; -h/--help -> 0
 # ---------------------------------------------------------------------------
