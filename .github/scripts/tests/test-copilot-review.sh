@@ -1138,7 +1138,7 @@ r_mem="$(review_json 970 "$COPILOT_LOGIN" "$COPILOT_ID" true "COMMENTED" "$HEAD_
 printf '[[%s]]\n' "$r_mem" > "$CASE_DIR/reviews.raw"
 ORIG_TMPDIR="${TMPDIR:-/tmp}"
 export TMPDIR="$WORK/ro-tmp"
-assert_case "memory-only: status writes zero temp files under unwritable TMPDIR" 0 \
+assert_case "tmpdir resilience: status succeeds when TMPDIR is unwritable" 0 \
 "pr=9
 head_sha=$HEAD_SHA
 state=completed
@@ -1152,7 +1152,7 @@ reset_case
 set_pr 1 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
 set_post 0 "HTTP/2.0 201 Created" '{"state":"PENDING"}'
 export TMPDIR="$WORK/ro-tmp"
-assert_case "memory-only: request --execute writes zero temp files under unwritable TMPDIR" 0 \
+assert_case "tmpdir resilience: request --execute succeeds when TMPDIR is unwritable" 0 \
 "pr=9
 head_sha=$HEAD_SHA
 mode=execute
@@ -1167,7 +1167,7 @@ export TMPDIR="$ORIG_TMPDIR"
 
 reset_case
 export TMPDIR="$WORK/ro-tmp"
-assert_case "memory-only: --help writes zero temp files under unwritable TMPDIR" 0 \
+assert_case "tmpdir resilience: --help succeeds when TMPDIR is unwritable" 0 \
 "__NONEMPTY_HELP__" "" "-" "bash" --help
 export TMPDIR="$ORIG_TMPDIR"
 
@@ -1220,5 +1220,30 @@ http_status=409" \
 "api repos/$FIX_REPO/pulls/9 --method GET
 api repos/$FIX_REPO/pulls/9/copilot-code-review --method POST --include -f review_effort=balanced" \
 "-" "bash" request --pr 9 -R "$FIX_REPO" --effort balanced --execute
+
+# ==========================================================================
+# 11. Retrospective coverage: login control characters & no-heredoc scan
+# ==========================================================================
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[{"login":"octocat\n","id":999}]'
+printf '[[]]\n' > "$CASE_DIR/reviews.raw"
+assert_case "retrospective coverage: control character in requested_reviewers[].login exits 3" 3 "" \
+"$ONE_GET" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+reset_case
+set_pr both 9 "$FIX_REPO" "$HEAD_SHA" "open" '[]'
+jq -n --arg sha "$HEAD_SHA" \
+  '[[{id: 980, user: {login: "octocat\n", id: 999}, is_copilot_code_review: false, state: "COMMENTED", commit_id: $sha, submitted_at: "2026-11-28T10:00:00Z"}]]' > "$CASE_DIR/reviews.raw"
+assert_case "retrospective coverage: control character in review user.login exits 3" 3 "" \
+"$TWO_GETS" "-" "bash" status --pr 9 -R "$FIX_REPO"
+
+heredoc_hits="$(grep -n '<<' "$HELPER" || true)"
+if [ -z "$heredoc_hits" ]; then
+  t_ok "retrospective coverage: helper source contains no here-document or here-string"
+else
+  t_fail "retrospective coverage: helper source contains no here-document or here-string"
+  printf '%s\n' "$heredoc_hits" | sed 's/^/    # /'
+fi
 
 t_summary
